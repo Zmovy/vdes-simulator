@@ -130,7 +130,9 @@ def run_smoke_test(binary: Path) -> None:
                 pgid = proc.pid
 
         # Continuously drain stderr (and later stdout) so Windows' 4 KB pipe buffer never blocks Uvicorn.
-        stderr_tail: deque[str] = deque(maxlen=120)
+        # Keep non-polling stderr lines separately so startup/worker tracebacks are never evicted.
+        stderr_important: list[str] = []
+        stderr_tail: deque[str] = deque(maxlen=60)
         ready_port_box: dict[str, int | None] = {"port": None}
         ready_event = threading.Event()
 
@@ -138,7 +140,10 @@ def run_smoke_test(binary: Path) -> None:
             assert proc.stderr is not None
             try:
                 for line in proc.stderr:
-                    stderr_tail.append(line.rstrip())
+                    clean = line.rstrip()
+                    stderr_tail.append(clean)
+                    if '"GET /api/v1/jobs/' not in clean and len(stderr_important) < 200:
+                        stderr_important.append(clean)
             except (OSError, ValueError):
                 pass
 
@@ -241,21 +246,45 @@ def run_smoke_test(binary: Path) -> None:
             job_id = submitted["job_id"]
             print(f"[smoke] Submitted multi-process 2-point Sweep job {job_id} (4 runs, 2 workers)...")
 
-            sweep_deadline = time.monotonic() + 120.0
+            sweep_deadline = time.monotonic() + 75.0
             final_job: dict[str, Any] | None = None
+            last_job_state: dict[str, Any] | None = None
+            last_progress_key: tuple[Any, Any] | None = None
             while time.monotonic() < sweep_deadline:
                 _, job_state = _http_json(f"{base_url}/api/v1/jobs/{job_id}")
+                last_job_state = job_state
                 status = job_state.get("status")
+                progress_key = (status, job_state.get("completed_runs"))
+                if progress_key != last_progress_key:
+                    last_progress_key = progress_key
+                    print(
+                        f"[smoke] Sweep status={status} completed="
+                        f"{job_state.get('completed_runs')}/{job_state.get('total_runs')} "
+                        f"progress={job_state.get('progress')}"
+                    )
                 if status in ("completed", "failed", "cancelled"):
                     final_job = job_state
                     break
                 time.sleep(0.5)
 
-            assert final_job is not None, (
-                "Sweep job timed out after 120s.\nstderr:\n" + "\n".join(stderr_tail)
-            )
+            if final_job is None:
+                proc_diag = ""
+                if sys.platform == "win32":
+                    tl = subprocess.run(
+                        ["tasklist", "/FI", "IMAGENAME eq vdes_backend.exe"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    proc_diag = f"\nActive vdes_backend.exe processes:\n{tl.stdout}"
+                raise AssertionError(
+                    f"Sweep job timed out after 75s. last_job_state={last_job_state}{proc_diag}\n"
+                    "Important stderr:\n"
+                    + "\n".join(stderr_important)
+                )
             assert final_job["status"] == "completed", (
-                f"Sweep job failed: {final_job.get('error')}\nstderr:\n" + "\n".join(stderr_tail)
+                f"Sweep job failed: {final_job.get('error')}\nImportant stderr:\n"
+                + "\n".join(stderr_important)
             )
             result = final_job["result"]
             assert len(result["points"]) == 2
@@ -290,6 +319,9 @@ def run_smoke_test(binary: Path) -> None:
             _assert_no_residual_processes(proc.pid, pgid)
             print("[smoke] Zero residual child processes verified. ALL SMOKE CHECKS PASSED!")
         except Exception:
+            if stderr_important:
+                print("[smoke] --- Backend important stderr ---", file=sys.stderr)
+                print("\n".join(stderr_important), file=sys.stderr)
             if stderr_tail:
                 print("[smoke] --- Backend stderr tail ---", file=sys.stderr)
                 print("\n".join(stderr_tail), file=sys.stderr)

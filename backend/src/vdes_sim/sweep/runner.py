@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
+import sys
 import threading
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -167,7 +169,10 @@ class SweepRunner:
         use_processes = max_workers > 1 and total_runs > 1
         if use_processes:
             try:
-                with ProcessPoolExecutor(max_workers=max_workers) as pool:
+                pool_kwargs: dict[str, Any] = {"max_workers": max_workers}
+                if sys.platform == "win32" or getattr(sys, "frozen", False):
+                    pool_kwargs["mp_context"] = multiprocessing.get_context("spawn")
+                with ProcessPoolExecutor(**pool_kwargs) as pool:
                     futures = [pool.submit(_run_sweep_worker_task, t) for t in tasks]
                     for fut in as_completed(futures):
                         if cancel_event is not None and cancel_event.is_set():

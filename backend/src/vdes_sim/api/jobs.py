@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 import time
@@ -14,6 +15,8 @@ from typing import Any
 from vdes_sim.coupling.simulator import SimulationResult, VdesSimulator
 from vdes_sim.scenarios.schema import ScenarioConfig, SweepRequest
 from vdes_sim.sweep.runner import SweepResult, SweepRunner
+
+_logger = logging.getLogger("uvicorn.error")
 
 
 class JobStatus(str, Enum):
@@ -144,6 +147,7 @@ class JobManager:
                 },
             )
         except Exception as exc:  # pragma: no cover - defensive runtime error path
+            _logger.exception("Job %s (%s) failed", job.job_id, job.kind.value)
             job.status = JobStatus.FAILED
             job.error = str(exc)
             job.completed_at = time.time()
@@ -198,6 +202,7 @@ class JobManager:
                 },
             )
         except Exception as exc:  # pragma: no cover - defensive runtime error path
+            _logger.exception("Job %s (%s) failed", job.job_id, job.kind.value)
             job.status = JobStatus.FAILED
             job.error = str(exc)
             job.completed_at = time.time()
