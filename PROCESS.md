@@ -12,8 +12,8 @@
 | **Phase 1** | 公共时基、几何/物理层引擎与理论解析上限 | `Completed` | `24 passed` (0.61s, **99% cov**) | `1 passed` + `build OK` | `core/`, `phy/`, `plugins/`, `analytics/` | `ec559e8` |
 | **Phase 2** | AIS 协议引擎（ITU-R M.1371-6） | `Completed` | `36 passed` (1.85s, **94% AIS cov**) | `1 passed` + `build OK` | `protocols/ais/` | `5b78c0d` |
 | **Phase 3** | ASM 协议引擎（ITU-R M.2092-2 Annex 3） | `Completed` | `46 passed` (2.11s, **95% ASM cov**) | `1 passed` + `build OK` | `protocols/asm/` | `881c9c3` |
-| **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Completed` | `56 passed` (2.54s, **94% VDE-TER cov**) | `1 passed` + `build OK` | `protocols/vde_ter/` | `feat(vde-ter)` (本阶段提交) |
-| **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Pending` | — | — | `protocols/vde_sat/` | — |
+| **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Completed` | `56 passed` (2.54s, **94% VDE-TER cov**) | `1 passed` + `build OK` | `protocols/vde_ter/` | `849e003` |
+| **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Completed` | `65 passed` (2.77s, **91% VDE-SAT cov**) | `1 passed` + `build OK` | `protocols/vde_sat/` | `feat(vde-sat)` (本阶段提交) |
 | **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Pending` | — | — | `coupling/`, `scenarios/`, `sweep/`, `api/` | — |
 | **Phase 7** | React + ECharts 交互式可视化工作台 | `Pending` | — | — | `frontend/src/{api,stores,components,charts}` | — |
 
@@ -119,6 +119,7 @@
 
 ## 6. Phase 4 执行记录（VDE-TER 协议引擎，ITU-R M.2092-2 Annex 4）
 
+- **Commit Hash**：`849e003`
 - **交付文件清单**：
   - `backend/src/vdes_sim/protocols/vde_ter/slotmap.py`（Hexslot=6 / 6 TDMA 信道 / 15 Hexslots per TDMA 帧 / 25 TDMA 帧 = 2250 槽双射坐标换算；默认 Lower Leg PC0 LC 0..11 与 Upper Leg PC1 LC 12..24 槽图 Figs. 27–28；§ A4-4.24 `LogicalChannelUseMap` 连续 3 帧无分配自动释放 + 内部 3 帧保持；§ A4-4.21.1 5 级 AIS/ASM 保护 RAC 选槽；§ A4-4.25 当前 TDMA 帧剩余空闲 DC 槽借用作 RAC）
   - `backend/src/vdes_sim/protocols/vde_ter/acm.py`（25/50/100 kHz 同带宽档 Link ID 11–19 映射与净荷计算；面向 `BaseAcmPolicy` ABC 的 `ThresholdHysteresisAcm` 与 `FixedLinkIdAcm`；§ A4-4.7 未确认字节零丢零重重分片 `refragment_remaining_bytes`；面向 `BaseResourceScheduler` ABC 的 `FifoScheduler` / `ShortestJobFirstScheduler` / `PriorityWeightedScheduler` 与面向 `BaseRacBackoffPolicy` ABC 的 `StandardFixedSiPolicy` / `LoadAdaptiveMacSiPolicy`，均已注册至 `DEFAULT_PLUGIN_REGISTRY`）
@@ -144,7 +145,35 @@
 
 ---
 
-## 7. 已知限制与建模假设
+## 7. Phase 5 执行记录（VDE-SAT 协议引擎，ITU-R M.2092-2 Annex 5）
+
+- **交付文件清单**：
+  - `backend/src/vdes_sim/protocols/vde_sat/slotmap.py`（Table 64 六组频道对 A–F 完整定义含 Pair E UL `157.2125 MHz` 规范值；默认 3 子帧 `810 + 720 + 720 = 2250` SBB Slotmap Figs. 52–53；§ A5-3.6 半双工 `UL→DL / UL→Dynamic / Dynamic→DL` 通用 Guard Slot 自动插入与 RAC 扣减 vs 全双工免 GS；§ A5-3.8 / Fig. 54 `6 × 5-slot` DSCH 子信道与 DC0–DC5 1:1 绑定；跨子帧连续 RAC 突发候选收集与 DL 上行/UL 下行 DC 分组顺序）
+  - `backend/src/vdes_sim/protocols/vde_sat/rac.py`（Table 72 MAC `#10` 控制消息含 `MediaAccessPriority`、15-slot 步长 SI、`15 min = 33,750 slots` 3 次滑窗限流与 Field 12 `Additional Link ID on RAC` 位图；默认 5-slot Link ID 20 `#20/#23/#24–28/#33/#36` 与 M.2092-2 Tables 90–91 变长 `#37/#38` Link ID 21–24 自动选阶；§ A5-3.14 AIS 优先避让与最多 3 次重试；注册 `sat_load_adaptive_mac_si` 与 `sat_fixed_si` 至 `DEFAULT_PLUGIN_REGISTRY`）
+  - `backend/src/vdes_sim/protocols/vde_sat/uplink_session.py`（`VdeSatUplinkTxSession` 与 `VdeSatUplinkRxSession` 上行长报文状态机 `#20→#12→#30/#31/#32→#13`；Table 82 25 字节 / 200-bit 移位寄存器滑动窗口 ACK/NACK 掩码、200 突发失联重传回退、`resource_reallocation == 0` 立即停发、Table 82 Field 7 ACM 变阶掩码重置重分片与 4 档功控 `0 / -10 / -3 / +3 dB`、单分片最多 3 次重传中止）
+  - `backend/src/vdes_sim/protocols/vde_sat/downlink_session.py`（`VdeSatDownlinkTxSession` 与 `VdeSatDownlinkRxSession` 下行长报文状态机 `#12→#30/#31/#32→#29`；Table 80 3 子帧冗余 8-bit 掩码 `mask_0 / mask_1 / mask_2` 追溯恢复、连续 3 子帧丢 `#29` 立即中止、下行 ACM 重分片与广播 `dest == 0` 无 ACK 模式）
+  - `backend/src/vdes_sim/protocols/vde_sat/engine.py`（实现 `ProtocolEngine` ABC 的 `VdeSatProtocolEngine`、`SatThresholdHysteresisAcm` 跨符号率 $C/(N_0+I_0)$ ACM 插件、600 km LEO 动态星地几何 + Table 14/56 方向图 + Table 57 PFD 掩模钳位、BBSC `#1..#6` 与 ASC `#10/#12/#13/#34/#14/#16`、多时隙上行重叠碰撞物理层评估与独立仿真包装器 `run_vde_sat_standalone_simulation`）
+  - `backend/src/vdes_sim/protocols/vde_sat/__init__.py`
+  - `backend/tests/test_phase5_vde_sat.py`（9 项单元、协议合规、600 km LEO 过境自适应与高并发冲突集成测试）
+- **严格 TDD 验证结果**：
+  - **Red**：先编写 `tests/test_phase5_vde_sat.py` 运行 `pytest` 确认因 `vdes_sim.protocols.vde_sat` 尚未实现报 `ImportError` 失败。
+  - **Green & Refactor**：
+    - Phase 5 验收：`uv run --directory backend --offline pytest tests/test_phase5_vde_sat.py -v --cov=vdes_sim.protocols.vde_sat --cov-report=term-missing` → **9 passed (0.60s)**，包总语句覆盖率 **91%**（1993 stmts, 175 missed；`__init__.py` 100%、`rac.py` 96%、`slotmap.py` 95%、`downlink_session.py` 92%、`uplink_session.py` 90%、`engine.py` 89%，全部远超 ≥ 85% 且关键状态机 ≥ 90% 门槛）。
+    - 全量后端回归：`uv run --directory backend --offline pytest -v` → **65 passed (2.77s)**。
+    - 前端回归：`npm --prefix frontend test` → **1 passed**；`npm --prefix frontend run build` → `tsc && vite build` **成功 (328ms)**。
+- **关键标准数值验证基准**：
+  - **频道对 A–F 与 3 子帧 SBB Slotmap（Table 64, Figs. 51–54）**：验证 6 组频道对频率/带宽（Pair E UL 采信 Table 64 `157.2125 MHz`）、`810 + 720 + 720 = 2250` 时隙、半双工 UL→DL 自动从各子帧 RAC 末槽扣减 1 槽为 `179 RAC + 1 GS`（槽位 `809, 1529, 2249`；合计 537 RAC + 3 GS/帧）及自定义 `UL→Dynamic / Dynamic→DL` 扣减；全双工 0 GS（540 RAC/帧）；Pair C–F 前导 BBSC/ASC 槽位标记 `EMPTY`；DSCH 6×5 子信道精确对应 SF0 `600..629`、SF1 `1320..1349`、SF2 `2040..2069`。
+  - **RAC Link ID 20 vs M.2092-2 变长 `#37/#38` 与 15 min 限流（Tables 72, 86–91）**：验证默认 `Field 12 == 0` 拒绝 `#37/#38`；开启 Link ID 21–24 后自动按净荷（77 / 375 / 553 / 932 B）选用 1-slot 或 3-slot 突发并端到端经 `#34` ACK 闭环；验证 15 min (`33,750` 槽) 内第 4 次 RAC 触发限流并在滑窗过期后放行；验证 `MediaAccessPriority` 全档位、15-slot 量化 MAC `#10` 动态扩窗跨子帧映射与 AIS 槽位避让。
+  - **上行 200-burst 滑窗 `#13` 与下行 3 子帧冗余 `#29`（Tables 80 & 82, §§ A5-3.11–12）**：验证 25 字节 / 200-bit 移位寄存器（MSB 最旧 / LSB 最新 / 分配前全 1）、丢 1 子帧 `#13` 后于下帧追溯精准选择性重传、`resource_reallocation == 0` 立即停发、ACM 变阶重置掩码并零丢重分片与 4 档功控、200 突发失联回退重传；验证下行 `#29` 丢失 1 子帧后靠 `mask_1` 恢复、连续 3 子帧无 `#29` 触发 `ABORTED_NO_ACK` 及广播无 ACK 完结。
+  - **600 km LEO 过境与 PFD / ACM 自适应（Tables 14, 56–61）**：卫星由 `~25°` 仰角经天顶盲区 (`>75°`) 至离开过境 6 分钟仿真中，逐发校验下行 EIRP 严格不超 Table 57 PFD 掩模（触发 43 次钳位），下行 120 KB 会话随仰角动态触发 `27 → 26/25 → 27` 实时调阶并 100% 完结；20 船高并发 RAC 触发真实多时隙碰撞与 SJF/Priority 调度；同 `seed` 两次仿真 100% 逐字段复现。
+- **关键工程决策**：
+  - **跨符号率 $C/(N_0+I_0)$ 统一 ACM 判据**：由于 VDE-SAT 下行 Link ID 25（BPSK/CDMA 4.2 ksps）与 Link ID 26/27（33.6 ksps）符号率相差 8 倍且 Link ID 29 无单独 $E_s/N_0$ 值，`SatThresholdHysteresisAcm` 将报告 CQI 按当前 Link ID 符号率换算为波形无关物理量 $C/(N_0+I_0)$ 后与 Tables 9–11 门限比对，确保所有 VDE-SAT 上下行 Link ID 统一、无跳变抖动。
+  - **解耦独立注册默认调度器**：`vde_sat/engine.py` 在 `DEFAULT_PLUGIN_REGISTRY` 尚未注册 `fifo` / `sjf` / `priority_weighted` 时自动注册轻量化内置调度器，保证 `vde_sat` 不反向依赖 `vde_ter`，独立运行与全栈耦合均零冲突。
+  - **多时隙突发完成时刻物理层评估**：`run_vde_sat_standalone_simulation` 维护在空 `active_ul` / `active_dl` 队列并在突发结束槽评估重叠矩阵，精确捕获 5-slot Link ID 20 与 1/3-slot Link ID 21–24 之间的部分时隙重叠碰撞。
+
+---
+
+## 8. 已知限制与建模假设
 
 1. **物理层抽象**：采用时隙级功率、$C/(N_0+I_0)$、同频捕获与 Step/Sigmoid PER 映射，不执行逐采样点调制解调与 Turbo 迭代译码。
 2. **UTC 同步假设**：默认各船载终端具备直接 UTC 同步（±100 µs 内），暂不仿真全网无 GNSS 时的多级信号灯（Semaphore）时钟漂移。
@@ -154,11 +183,15 @@
 
 ---
 
-## 8. 下一阶段（Phase 5）新会话启动检查项
+## 9. 下一阶段（Phase 6）新会话启动检查项
 
-- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 4 实际 Commit Hash 并在 Phase 5 收尾时回填至第 1 节与第 6 节。
-- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（56 backend + 1 frontend）。
-- [ ] 阅读 `SPEC.md` 第 2.4 节及 `IMPLEMENT.md` 中 Phase 5 任务与 TDD 测试清单（必要时回查 `Recommendation ITU-R M.2092-2 (022026)...pdf` Annex 5 原文，重点核对 Tables 9–11, 56–69, 72, 77–82, 90–91 及 Figs. 51–54）。
-- [ ] 严格遵循 Red → Green → Refactor，先编写 `backend/tests/test_phase5_vde_sat.py` 覆盖：频道对 A–F（含 Pair E UL `157.2125 MHz` Table 64 规范值）、3 子帧 810+720+720 = 2250 SBB Slotmap 与半双工/全双工 UL→DL Guard Slot 自动扣减（179 + 1 GS vs 180）、5-slot Link ID 20 与 M.2092-2 变长 `#37/#38`（Link ID 21–24）RAC 接入、MAC `#10` 动态 SI 窗口与 15 min 3 次限流、上行 `#20→#12→#30/#31/#32→#13` 200-burst 滑动窗口 ACK + 续配 + ACM/功控、下行 `#12→#30/#31/#32→#29` 6×5-slot DSCH 3 子帧冗余 ACK、以及 600 km LEO 过境仰角 + PFD 掩模自适应。
-- [ ] 复用 Phase 1 产出的 `LINK_ID_SPECS` (Link ID 20–29, 32–34)、`VDE_SAT_*` 常量、`compute_sat_downlink_budget` / `compute_sat_uplink_budget`、`leo_elevation_deg`、`clamp_sat_eirp_to_pfd` 与 `evaluate_vdes_reception`（含扩频 Gold 码干扰抑制），以及 Phase 4 已注册的 `BaseResourceScheduler` / `BaseAcmPolicy` / `BaseRacBackoffPolicy` 插件生态。
-- [ ] 完成后确保 `vdes_sim.protocols.vde_sat` 覆盖率 ≥ 85%（关键状态机 ≥ 90%），更新 `PROCESS.md` 并执行 `feat(vde-sat): ...` 原子提交。
+- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 5 实际 Commit Hash 并在 Phase 6 收尾时回填至第 1 节与第 7 节。
+- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（65 backend + 1 frontend）。
+- [ ] 阅读 `DESIGN.md` 第 2–6 节、`SPEC.md` 第 1.3 & 5 节以及 `IMPLEMENT.md` 中 Phase 6 任务与 TDD 测试清单。
+- [ ] 严格遵循 Red → Green → Refactor，先编写 `backend/tests/test_phase6_*.py`，再按模块实现：
+  - `backend/src/vdes_sim/coupling/{arbiter.py, simulator.py}`：`TransceiverArbiter`（P1 AIS > P2 ASM > P3 VDE-TER in TBB > P4 VDE-SAT、单发多收与共址半双工自干扰阻塞）与 `VdesSimulator`（驱动 Standalone & Coupled 模式、输出 2250-slot 瀑布遥测与效率折损归因）。
+  - `backend/src/vdes_sim/scenarios/{schema.py, loader.py}` 及 `scenarios/{port_dense, coastal_transition, open_ocean_sat, emergency_storm}.yaml`。
+  - `backend/src/vdes_sim/sweep/{runner.py, sla.py}`：`ProcessPoolExecutor` 并发蒙特卡洛扫参、95% 置信区间聚合与 SLA 容量拐点判定。
+  - `backend/src/vdes_sim/api/{routes.py, ws.py, exporter.py, jobs.py}`：完整 REST + WebSocket API 及 CSV/JSON/Markdown 导出。
+- [ ] 注意 4 大子引擎跨层协同接口已就绪：`AisProtocolEngine`、`AsmProtocolEngine`、`VdeTerProtocolEngine`、`VdeSatProtocolEngine` 均已实现 `ProtocolEngine` ABC 与 `get_slot_occupancy_view(node_id)`，且支持 `ctx.shared_ledger` 查询。
+- [ ] 完成后确保后端全量覆盖率 ≥ 85%、全部测试通过，更新 `PROCESS.md` 并执行 `feat(coupling-api): ...` 原子提交。
