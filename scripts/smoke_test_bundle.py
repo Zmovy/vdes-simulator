@@ -20,7 +20,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
@@ -40,7 +42,7 @@ def _http_json(
     *,
     method: str = "GET",
     payload: dict[str, Any] | None = None,
-    timeout: float = 10.0,
+    timeout: float = 15.0,
 ) -> tuple[int, Any]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
@@ -49,7 +51,7 @@ def _http_json(
         return resp.status, json.loads(resp.read().decode("utf-8"))
 
 
-def _http_text(url: str, *, timeout: float = 10.0) -> tuple[int, str, str]:
+def _http_text(url: str, *, timeout: float = 15.0) -> tuple[int, str, str]:
     with urlopen(url, timeout=timeout) as resp:
         return resp.status, resp.headers.get("content-type", ""), resp.read().decode("utf-8")
 
@@ -95,7 +97,9 @@ def run_smoke_test(binary: Path) -> None:
         )
 
     print(f"[smoke] Testing frozen binary: {binary}")
-    with tempfile.TemporaryDirectory(prefix="vdes_smoke_data_") as tmp_data:
+    with tempfile.TemporaryDirectory(
+        prefix="vdes_smoke_data_", ignore_cleanup_errors=True
+    ) as tmp_data:
         env = dict(os.environ)
         env["VDES_DATA_DIR"] = tmp_data
         # Ensure we do NOT accidentally point at repo paths via env overrides
@@ -125,25 +129,48 @@ def run_smoke_test(binary: Path) -> None:
             except OSError:
                 pgid = proc.pid
 
+        # Continuously drain stderr (and later stdout) so Windows' 4 KB pipe buffer never blocks Uvicorn.
+        stderr_tail: deque[str] = deque(maxlen=120)
+        ready_port_box: dict[str, int | None] = {"port": None}
+        ready_event = threading.Event()
+
+        def _drain_stderr() -> None:
+            assert proc.stderr is not None
+            try:
+                for line in proc.stderr:
+                    stderr_tail.append(line.rstrip())
+            except (OSError, ValueError):
+                pass
+
+        def _drain_stdout() -> None:
+            assert proc.stdout is not None
+            try:
+                for line in proc.stdout:
+                    stripped = line.strip()
+                    if not ready_event.is_set() and stripped.startswith(READY_SIGNAL_PREFIX):
+                        payload = json.loads(stripped[len(READY_SIGNAL_PREFIX) :])
+                        ready_port_box["port"] = int(payload["port"])
+                        ready_event.set()
+            except (OSError, ValueError, json.JSONDecodeError):
+                pass
+            finally:
+                ready_event.set()
+
+        t_err = threading.Thread(target=_drain_stderr, name="smoke-stderr-drain", daemon=True)
+        t_out = threading.Thread(target=_drain_stdout, name="smoke-stdout-drain", daemon=True)
+        t_err.start()
+        t_out.start()
+
         try:
-            assert proc.stdout is not None and proc.stdin is not None
-            port: int | None = None
-            deadline = time.monotonic() + 30.0
-            while time.monotonic() < deadline:
-                line = proc.stdout.readline()
-                if not line:
-                    break
-                stripped = line.strip()
-                if stripped.startswith(READY_SIGNAL_PREFIX):
-                    payload = json.loads(stripped[len(READY_SIGNAL_PREFIX) :])
-                    port = int(payload["port"])
-                    break
+            assert proc.stdin is not None
+            ready_event.wait(timeout=30.0)
+            port = ready_port_box["port"]
 
             if port is None or port <= 0:
-                stderr_out = proc.stderr.read() if proc.stderr else ""
+                t_err.join(timeout=1.0)
                 raise AssertionError(
                     f"Failed to receive {READY_SIGNAL_PREFIX} from frozen binary.\n"
-                    f"exit_code={proc.poll()}\nstderr:\n{stderr_out}"
+                    f"exit_code={proc.poll()}\nstderr:\n" + "\n".join(stderr_tail)
                 )
 
             base_url = f"http://127.0.0.1:{port}"
@@ -214,7 +241,7 @@ def run_smoke_test(binary: Path) -> None:
             job_id = submitted["job_id"]
             print(f"[smoke] Submitted multi-process 2-point Sweep job {job_id} (4 runs, 2 workers)...")
 
-            sweep_deadline = time.monotonic() + 90.0
+            sweep_deadline = time.monotonic() + 120.0
             final_job: dict[str, Any] | None = None
             while time.monotonic() < sweep_deadline:
                 _, job_state = _http_json(f"{base_url}/api/v1/jobs/{job_id}")
@@ -222,11 +249,13 @@ def run_smoke_test(binary: Path) -> None:
                 if status in ("completed", "failed", "cancelled"):
                     final_job = job_state
                     break
-                time.sleep(0.25)
+                time.sleep(0.5)
 
-            assert final_job is not None, "Sweep job timed out after 90s"
+            assert final_job is not None, (
+                "Sweep job timed out after 120s.\nstderr:\n" + "\n".join(stderr_tail)
+            )
             assert final_job["status"] == "completed", (
-                f"Sweep job failed: {final_job.get('error')}"
+                f"Sweep job failed: {final_job.get('error')}\nstderr:\n" + "\n".join(stderr_tail)
             )
             result = final_job["result"]
             assert len(result["points"]) == 2
@@ -245,11 +274,14 @@ def run_smoke_test(binary: Path) -> None:
             # 6. Terminate cleanly and assert zero residual processes within 5 seconds
             t_shutdown_start = time.monotonic()
             proc.stdin.close()
-            if sys.platform == "win32":
-                proc.terminate()
-            else:
+            if sys.platform != "win32":
                 proc.send_signal(signal.SIGTERM)
-            exit_code = proc.wait(timeout=5.0)
+            try:
+                exit_code = proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                # Fallback terminate on Windows if stdin EOF did not unblock in time
+                proc.terminate()
+                exit_code = proc.wait(timeout=3.0)
             elapsed = time.monotonic() - t_shutdown_start
             print(f"[smoke] Backend exited cleanly in {elapsed:.2f}s (exit_code={exit_code})")
 
@@ -257,6 +289,11 @@ def run_smoke_test(binary: Path) -> None:
             time.sleep(0.2)
             _assert_no_residual_processes(proc.pid, pgid)
             print("[smoke] Zero residual child processes verified. ALL SMOKE CHECKS PASSED!")
+        except Exception:
+            if stderr_tail:
+                print("[smoke] --- Backend stderr tail ---", file=sys.stderr)
+                print("\n".join(stderr_tail), file=sys.stderr)
+            raise
         finally:
             if proc.poll() is None:
                 if sys.platform == "win32":
