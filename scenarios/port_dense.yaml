@@ -1,16 +1,16 @@
 id: port_dense
 name: "繁忙港口/海峡近岸高密区"
-description: "30 NM x 30 NM 港区，1 座中心岸站（TBB 覆盖 25 NM），混合 Class A/B SO/B CS 船只与 AIS + ASM + VDE-TER 全栈耦合共存，验证 AIS 50% 负载红线、1-LC 保护及空闲 LC 借用增益。"
+description: "24 NM 直径港区，1 座中心岸站（TBB 覆盖 25 NM），混合 Class A/B SO/B CS 船只与 AIS + ASM + VDE-TER 全栈耦合共存；基准负载健康达标，向上扫参可清晰呈现 AIS 50% 红线、120 NM 复用、Class B SO 降频与空闲 LC 借用增益。"
 mode: coupled
 duration_frames: 2
 seed: 42
 topology:
-  num_vessels: 120
+  num_vessels: 80
   center_lat_deg: 1.26
   center_lon_deg: 103.82
-  area_radius_nm: 15.0
+  area_radius_nm: 12.0
   min_distance_nm: 0.5
-  max_distance_nm: 15.0
+  max_distance_nm: 12.0
   class_a_ratio: 0.60
   class_b_so_ratio: 0.25
   class_b_cs_ratio: 0.15
@@ -47,6 +47,7 @@ asm:
   use_fec: true
   default_link_id: 7
   tx_power_w: 12.5
+  enable_satellite_uplink: false
 vde_ter:
   enabled: true
   bandwidth_khz: 100
@@ -64,18 +65,18 @@ vde_sat:
   enable_variable_short_messages: false
 traffic:
   generator: poisson
-  ais_ratdma_rate_per_vessel_per_min: 0.2
-  asm_short_rate_per_vessel_per_min: 0.8
+  ais_ratdma_rate_per_vessel_per_min: 0.15
+  asm_short_rate_per_vessel_per_min: 0.6
   asm_payload_bits: 512
   asm_addressed_ratio: 0.5
-  vde_ter_short_rate_per_vessel_per_min: 1.8
+  vde_ter_short_rate_per_vessel_per_min: 1.0
   vde_ter_short_payload_bytes: 120
   vde_ter_short_ack_ratio: 0.7
-  vde_ter_long_rate_per_vessel_per_min: 0.15
+  vde_ter_long_rate_per_vessel_per_min: 0.12
   vde_ter_long_payload_bytes: 4096
   vde_ter_s2s_ratio: 0.25
 sla:
-  min_pdr: 0.95
+  min_pdr: 0.92
   max_avg_latency_s: 5.0
   max_p95_latency_s: 10.0
   max_ais_channel_load: 0.50

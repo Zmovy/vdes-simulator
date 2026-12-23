@@ -887,16 +887,19 @@ class MssaMsg27Controller:
         vessel_class: VesselClass,
         *,
         start_global_slot: int = 0,
+        initial_channel: ChannelId = ChannelId.CH75,
         rng: np.random.Generator | None = None,
     ) -> None:
         if vessel_class not in (VesselClass.CLASS_A, VesselClass.CLASS_B_SO):
             raise ValueError(
                 f"Msg 27 is only supported by Class A and Class B 'SO' (§ A3-2.2), got {vessel_class}"
             )
+        if initial_channel not in (ChannelId.CH75, ChannelId.CH76):
+            raise ValueError(f"Msg 27 initial_channel must be CH75 or CH76, got {initial_channel}")
         self.node_id: int = node_id
         self.vessel_class: VesselClass = vessel_class
         self.rng: np.random.Generator = rng if rng is not None else np.random.default_rng()
-        self._next_channel: ChannelId = ChannelId.CH75
+        self._next_channel: ChannelId = initial_channel
         self._next_due_global: int = start_global_slot
         self._scheduled_tx_global: int | None = None
         self._base_controls: dict[int, _BaseMsg27Control] = {}

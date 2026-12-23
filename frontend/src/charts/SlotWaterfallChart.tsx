@@ -13,7 +13,8 @@ import { EChartBox } from "./EChartBox";
 export const WATERFALL_LANES = [
   "ais1",
   "ais2",
-  "ch75_76",
+  "ch75",
+  "ch76",
   "asm1",
   "asm2",
   "vde_ter_lower",
@@ -25,6 +26,8 @@ export const WATERFALL_LANES = [
 export const WATERFALL_LANE_LABELS: Record<string, string> = {
   ais1: "AIS 1 (161.975 MHz)",
   ais2: "AIS 2 (162.025 MHz)",
+  ch75: "CH 75 (长距 Msg 27)",
+  ch76: "CH 76 (长距 Msg 27)",
   ch75_76: "CH 75/76 (长距 Msg 27)",
   asm1: "ASM 1 (161.950 MHz)",
   asm2: "ASM 2 (162.000 MHz)",

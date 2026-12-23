@@ -256,6 +256,7 @@ class VdeSatEngineConfig:
     per_model: PerModelType = PerModelType.SIGMOID
     ship_noise_density_dbm_hz: float = SHIP_N0_PLUS_I0_DBM_HZ
     sat_external_i0_dbw_hz: float | None = None
+    max_ul_idle_subframes: int = 3  # Release UL DC if 0 UL bursts arrive for N consecutive subframes
     kinematics_step_slots: int = 38
 
 
@@ -475,6 +476,9 @@ class VdeSatProtocolEngine(ProtocolEngine):
         self._sat_active_ul_rx: dict[tuple[int, int], VdeSatUplinkRxSession] = {}
         self._sat_ul_dc_assignments: dict[int, tuple[int, int]] = {}  # dc_idx -> (ship_id, sess_id)
         self._sat_ul_sf_received_any: dict[tuple[int, int], bool] = {}
+        self._sat_ul_idle_subframes: dict[tuple[int, int], int] = {}
+        self._sat_ul_dc_allocated_prev_sf: set[tuple[int, int]] = set()
+        self._sat_ack13_rr_cursor: int = 0
         self._sat_pending_ul_short_acks: list[int] = []
 
         self._sat_dl_long_queue: list[_QueuedDlLongSession] = []
@@ -666,6 +670,25 @@ class VdeSatProtocolEngine(ProtocolEngine):
                         self.dl_sessions_failed += 1
                         self._sat_active_dl_tx.pop(sid, None)
 
+        # 1b. Reclaim stale UL sessions that received 0 UL bursts across consecutive allocated subframes
+        for key in list(self._sat_ul_dc_allocated_prev_sf):
+            ul_rx = self._sat_active_ul_rx.get(key)
+            if ul_rx is None or ul_rx.is_complete:
+                self._sat_ul_idle_subframes.pop(key, None)
+                continue
+            if self._sat_ul_sf_received_any.get(key, False):
+                self._sat_ul_idle_subframes[key] = 0
+            else:
+                idle_cnt = self._sat_ul_idle_subframes.get(key, 0) + 1
+                if idle_cnt >= self.config.max_ul_idle_subframes:
+                    self._sat_active_ul_rx.pop(key, None)
+                    self._sat_ul_idle_subframes.pop(key, None)
+                    self.ul_sessions_failed += 1
+                else:
+                    self._sat_ul_idle_subframes[key] = idle_cnt
+        self._sat_ul_sf_received_any.clear()
+        self._sat_ul_dc_allocated_prev_sf.clear()
+
         # 2. Update dynamic MAC #10 RAC selection interval based on previous subframe RAC stats
         if global_sf > 0:
             rac_blk_prev = self.slotmap.get_rac_block((sf_in_frame - 1) % self.slotmap.num_subframes)
@@ -684,15 +707,14 @@ class VdeSatProtocolEngine(ProtocolEngine):
         self._sf_rac_attempts = 0
         self._sf_rac_collisions = 0
 
-        # 3. Assemble ASC burst queue (up to 6 x 15-slot bursts on Link ID 32)
+        # 3. Assemble ASC burst queue with strict 6-burst budget protection (M.2092-2 Figs. 52-53)
+        #    Reserve Burst 0 for MAC #10, guarantee #12 allocations and #34 short ACKs are never starved.
         asc_blk = self.slotmap.get_asc_block(sf_in_frame)
         asc_start_g = frame_base + (asc_blk.start_slot if asc_blk is not None else (90 if sf_in_frame == 0 else sf_in_frame * 720 + 90))
-        asc_bursts_payloads: list[tuple[str, int | None, dict[str, Any]]] = []
-
-        # Burst 0: MAC #10 broadcast
-        asc_bursts_payloads.append(
-            ("asc_mac", None, {"msg_type": int(VdeSatMessageType.MAC), "mac": self.sat_mac})
-        )
+        max_asc_bursts = VDE_SAT_DEFAULT_ASC_BURSTS
+        mac_burst = ("asc_mac", None, {"msg_type": int(VdeSatMessageType.MAC), "mac": self.sat_mac})
+        completed_ack13_bursts: list[tuple[str, int | None, dict[str, Any]]] = []
+        continuing_ack13_bursts: list[tuple[str, int | None, dict[str, Any]]] = []
 
         # 4. Allocate DCs for this subframe: Downlink from DC0 upward, Uplink from DC5 downward
         used_dcs: set[int] = set()
@@ -700,7 +722,7 @@ class VdeSatProtocolEngine(ProtocolEngine):
         self._sat_dl_dc_assignments.clear()
         self._sat_ul_dc_assignments.clear()
 
-        # 4a. Generate #13 Uplink ACKs for ongoing uplink sessions from previous subframe
+        # 4a. Generate #13 Uplink ACKs for completed uplink sessions first (immediately frees DCs)
         continuing_ul_keys: list[tuple[int, int]] = []
         for key, ul_rx in list(self._sat_active_ul_rx.items()):
             ship_id, sess_id = key
@@ -710,12 +732,13 @@ class VdeSatProtocolEngine(ProtocolEngine):
                     acm_control=SatAcmControl.MAINTAIN,
                     power_control=SatPowerControl.DEFAULT,
                 )
-                asc_bursts_payloads.append(
+                completed_ack13_bursts.append(
                     ("asc_ack13", ship_id, {"msg_type": int(VdeSatMessageType.UL_ACK), "ack13": ack13})
                 )
                 self.ul_sessions_completed += 1
                 self.ul_payload_bytes_delivered += ul_rx.received_payload_bytes
                 self._sat_active_ul_rx.pop(key, None)
+                self._sat_ul_idle_subframes.pop(key, None)
             else:
                 continuing_ul_keys.append(key)
 
@@ -826,7 +849,12 @@ class VdeSatProtocolEngine(ProtocolEngine):
                 self._sat_active_dl_tx.pop(sid, None)
 
         # 4d. Allocate remaining DCs (from DC5 downward) to continuing & new Uplink sessions
+        #     Rotate continuing UL sessions via round-robin cursor so no session is starved
         free_ul_dcs = [d for d in self.slotmap.dc_allocation_order("uplink") if d not in used_dcs]
+        if continuing_ul_keys:
+            rot = self._sat_ack13_rr_cursor % len(continuing_ul_keys)
+            continuing_ul_keys = continuing_ul_keys[rot:] + continuing_ul_keys[:rot]
+            self._sat_ack13_rr_cursor += 1
 
         # Continuing uplink sessions get priority + #13 ACK with resource_reallocation
         for key in continuing_ul_keys:
@@ -838,7 +866,7 @@ class VdeSatProtocolEngine(ProtocolEngine):
                     acm_control=SatAcmControl.MAINTAIN,
                     power_control=SatPowerControl.DEFAULT,
                 )
-                asc_bursts_payloads.append(
+                continuing_ack13_bursts.append(
                     ("asc_ack13", ship_id, {"msg_type": int(VdeSatMessageType.UL_ACK), "ack13": ack13})
                 )
                 continue
@@ -846,6 +874,7 @@ class VdeSatProtocolEngine(ProtocolEngine):
             dc_idx = free_ul_dcs.pop(0)
             used_dcs.add(dc_idx)
             self._sat_ul_dc_assignments[dc_idx] = key
+            self._sat_ul_dc_allocated_prev_sf.add(key)
 
             # Evaluate UL ACM & power control via plugin policy
             next_lid = self.acm_policy.select_link_id(
@@ -871,7 +900,7 @@ class VdeSatProtocolEngine(ProtocolEngine):
                 acm_control=acm_cmd,
                 power_control=pwr_cmd,
             )
-            asc_bursts_payloads.append(
+            continuing_ack13_bursts.append(
                 ("asc_ack13", ship_id, {"msg_type": int(VdeSatMessageType.UL_ACK), "ack13": ack13})
             )
             new_alloc_entries.append(
@@ -920,7 +949,9 @@ class VdeSatProtocolEngine(ProtocolEngine):
                     link_id=ul_lid,
                     max_retries=self.config.max_arq_retries,
                 )
+                self._sat_ul_idle_subframes[key] = 0
                 self._sat_ul_dc_assignments[dc_idx] = key
+                self._sat_ul_dc_allocated_prev_sf.add(key)
                 new_alloc_entries.append(
                     SatResourceAllocationEntry(
                         ship_node_id=req_u.ship_node_id,
@@ -932,9 +963,10 @@ class VdeSatProtocolEngine(ProtocolEngine):
                 )
 
         # Pack Resource Allocations #12 (up to 4 entries per burst, Table 76)
+        alloc12_bursts: list[tuple[str, int | None, dict[str, Any]]] = []
         for i in range(0, len(new_alloc_entries), VDE_SAT_MAX_ALLOCS_PER_MSG12):
             chunk = new_alloc_entries[i : i + VDE_SAT_MAX_ALLOCS_PER_MSG12]
-            asc_bursts_payloads.append(
+            alloc12_bursts.append(
                 (
                     "asc_alloc12",
                     None,
@@ -947,8 +979,23 @@ class VdeSatProtocolEngine(ProtocolEngine):
                 )
             )
 
-        # Pack Uplink Short ACKs #34 (up to 6 ships per burst, Table 83)
-        while self._sat_pending_ul_short_acks:
+        # Budget-aware ASC assembly (6 bursts max):
+        # 1) Burst 0: MAC #10 (mandatory)
+        # 2) #12 Resource Allocations (at most 2 bursts -> covers all 6 DCs)
+        # 3) Reserve >= 1 burst for #34 UL Short ACKs whenever pending
+        # 4) Completed #13 ACKs, then Continuing #13 ACKs (round-robin bounded)
+        # 5) Additional #34 UL Short ACKs if room remains (never drop unsent ACKs!)
+        # 6) Queued #14/#16 DL short messages in leftover slots
+        asc_bursts_payloads: list[tuple[str, int | None, dict[str, Any]]] = [mac_burst]
+        asc_bursts_payloads.extend(alloc12_bursts[:2])
+
+        reserve_for_ack34 = 1 if self._sat_pending_ul_short_acks else 0
+        ack13_budget = max(0, max_asc_bursts - len(asc_bursts_payloads) - reserve_for_ack34)
+        all_ack13 = completed_ack13_bursts + continuing_ack13_bursts
+        asc_bursts_payloads.extend(all_ack13[:ack13_budget])
+
+        # Pack Uplink Short ACKs #34 (up to 6 ships per burst, Table 83) ONLY while ASC slots remain
+        while self._sat_pending_ul_short_acks and len(asc_bursts_payloads) < max_asc_bursts:
             ships_batch = self._sat_pending_ul_short_acks[:VDE_SAT_MAX_ACKS_PER_MSG34]
             del self._sat_pending_ul_short_acks[:VDE_SAT_MAX_ACKS_PER_MSG34]
             asc_bursts_payloads.append(
@@ -969,7 +1016,6 @@ class VdeSatProtocolEngine(ProtocolEngine):
                 else:
                     self.dl_short_14_failed += 1
 
-        max_asc_bursts = VDE_SAT_DEFAULT_ASC_BURSTS
         for req_s in list(self._sat_dl_short_queue):
             if len(asc_bursts_payloads) >= max_asc_bursts:
                 break
@@ -1010,8 +1056,6 @@ class VdeSatProtocolEngine(ProtocolEngine):
                 )
 
         # Schedule up to 6 ASC 15-slot Link ID 32 bursts starting at asc_start_g
-        # Note: Even on Pairs C-F (where ASC slots are marked EMPTY and control runs over Pair A/B),
-        # standalone single-pair simulations deliver control signaling in the ASC window.
         for k, (kind, dest, meta) in enumerate(asc_bursts_payloads[:max_asc_bursts]):
             self._schedule_sat_tx(
                 _PlannedSatTx(
@@ -1137,6 +1181,13 @@ class VdeSatProtocolEngine(ProtocolEngine):
                     if (
                         req.msg_type in (VdeSatMessageType.UL_SHORT_ACK, VdeSatMessageType.VAR_UL_SHORT_ACK)
                         and rt.pending_ul_short_ack is not None
+                    ):
+                        continue
+                    # Skip redundant polling while quota is still exhausted for an already-counted request
+                    if (
+                        req.rate_limited_counted
+                        and req.msg_type != VdeSatMessageType.DL_SHORT_ACK_RESP
+                        and rt.rac.remaining_quota(ctx.global_slot, rt.mac) <= 0
                     ):
                         continue
                     sched = rt.rac.schedule_access(
@@ -1313,8 +1364,10 @@ class VdeSatProtocolEngine(ProtocolEngine):
                 # Record failed burst (bit = 1) in satellite 200-bit UL ACK shift register!
                 frag = rx_event.payload_meta.get("fragment")
                 if isinstance(frag, SatDataFragment):
-                    ul_rx = self._sat_active_ul_rx.get((frag.source_node_id, frag.session_id))
+                    key = (frag.source_node_id, frag.session_id)
+                    ul_rx = self._sat_active_ul_rx.get(key)
                     if ul_rx is not None:
+                        self._sat_ul_sf_received_any[key] = True
                         ul_rx.record_burst_reception(None, decoded_ok=False, cqi=rx_event.cqi)
             elif kind == "dl_dc" and rx_event.rx_node_id in self._vessel_rt:
                 frag = rx_event.payload_meta.get("fragment")
@@ -1362,8 +1415,10 @@ class VdeSatProtocolEngine(ProtocolEngine):
         elif kind == "ul_dc":
             frag = rx_event.payload_meta.get("fragment")
             if isinstance(frag, SatDataFragment):
-                ul_rx = self._sat_active_ul_rx.get((frag.source_node_id, frag.session_id))
+                key = (frag.source_node_id, frag.session_id)
+                ul_rx = self._sat_active_ul_rx.get(key)
                 if ul_rx is not None:
+                    self._sat_ul_sf_received_any[key] = True
                     ul_rx.record_burst_reception(frag, decoded_ok=True, cqi=rx_event.cqi)
 
         elif kind == "dsch_ack29":

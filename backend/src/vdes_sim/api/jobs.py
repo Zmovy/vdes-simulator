@@ -246,3 +246,11 @@ class JobManager:
             job = self._jobs.get(job_id)
             if job is not None and q in job.subscribers:
                 job.subscribers.remove(q)
+
+    def shutdown(self) -> None:
+        """Cancel all active jobs and shut down the background worker pool cleanly."""
+        with self._lock:
+            for job in self._jobs.values():
+                if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
+                    job.cancel_event.set()
+        self._executor.shutdown(wait=False, cancel_futures=True)

@@ -41,7 +41,7 @@ from vdes_sim.core.types import (
     TxProposal,
 )
 from vdes_sim.phy.geometry import haversine_distance_matrix_km, haversine_distance_nm
-from vdes_sim.phy.link_budget import terrestrial_path_loss_db
+from vdes_sim.phy.link_budget import cqi_to_sinr_db, terrestrial_path_loss_db
 from vdes_sim.phy.medium import evaluate_vdes_reception
 from vdes_sim.plugins.base import (
     DEFAULT_PLUGIN_REGISTRY,
@@ -357,6 +357,21 @@ class VdeTerProtocolEngine(ProtocolEngine):
         self.rx_decoded: int = 0
         self.rx_collisions: int = 0
         self.rx_captured: int = 0
+        # Per-window RAC stats for pluggable BaseRacBackoffPolicy (Table 36 Field 5)
+        self._rac_window_attempts: int = 0
+        self._rac_window_collisions: int = 0
+
+    def _select_initial_data_link_id(self, cqi: int) -> int:
+        """Select initial VDE-TER Link ID within bandwidth tier from #90 CQI (Table 37)."""
+        if self.config.initial_link_id is not None or cqi <= 0:
+            return self.default_data_link_id
+        sinr_db = cqi_to_sinr_db(cqi)
+        chosen = self.allowed_link_ids[0]
+        for lid in self.allowed_link_ids:
+            th = LINK_ID_SPECS[lid].es_n0_awgn_db
+            if th is not None and sinr_db >= th:
+                chosen = lid
+        return chosen
 
     @property
     def subsystem(self) -> SubsystemType:
@@ -575,7 +590,7 @@ class VdeTerProtocolEngine(ProtocolEngine):
             chosen_indices.append(int(item["idx"]))
 
             # Choose initial Link ID within tier based on received #90 CQI
-            init_lid = self.default_data_link_id
+            init_lid = self._select_initial_data_link_id(req.cqi)
             alloc = ResourceAllocationMessage(
                 source_id=shore_rt.node_id,
                 dest_id=req.source_id,
@@ -1015,6 +1030,19 @@ class VdeTerProtocolEngine(ProtocolEngine):
                 and self.config.enable_tbb_broadcast
                 and coords.slot_in_min == 0
             ):
+                if gslot > 0:
+                    rac_cap = 300.0 + (1750.0 if self.config.enable_idle_lc_borrowing else 0.0)
+                    obs_load = min(1.0, self._rac_window_attempts / rac_cap)
+                    coll_rate = (
+                        self._rac_window_collisions / float(self._rac_window_attempts)
+                        if self._rac_window_attempts > 0
+                        else 0.0
+                    )
+                    rt.current_rac_si_slots = self.rac_backoff_policy.compute_selection_interval(
+                        rt.current_rac_si_slots, obs_load, coll_rate
+                    )
+                    self._rac_window_attempts = 0
+                    self._rac_window_collisions = 0
                 proposals.append(
                     TxProposal(
                         node_id=rt.node_id,
@@ -1147,6 +1175,7 @@ class VdeTerProtocolEngine(ProtocolEngine):
             self.bbsc_tx_count += 1
         elif fn == int(SlotFunction.RAC):
             self.rac_tx_count += 1
+            self._rac_window_attempts += 1
             if meta.get("is_borrowed_lc"):
                 self.borrowed_lc_rac_tx_count += 1
         elif fn == int(SlotFunction.ASC):
@@ -1175,6 +1204,8 @@ class VdeTerProtocolEngine(ProtocolEngine):
         self.rx_attempts += 1
         if rx_event.collision:
             self.rx_collisions += 1
+            if rx_event.payload_meta.get("slot_function") == int(SlotFunction.RAC):
+                self._rac_window_collisions += 1
         if rx_event.captured:
             self.rx_captured += 1
 
@@ -1282,12 +1313,13 @@ class VdeTerProtocolEngine(ProtocolEngine):
                     return
                 pick = int(rt.rng.integers(0, len(free_pairs)))
                 lc_tx, lc_rx = free_pairs[pick]
+                init_s2s_lid = self._select_initial_data_link_id(rx_event.cqi)
                 alloc_s2s = ResourceAllocationMessage(
                     source_id=rt.node_id,
                     dest_id=rx_event.tx_node_id,
                     lc_tx=lc_tx,
                     lc_rx=lc_rx,
-                    link_id=self.default_data_link_id,
+                    link_id=init_s2s_lid,
                     tdma_frame_delay=1,
                     session_id=sid,
                     cqi=rx_event.cqi,
@@ -1299,7 +1331,7 @@ class VdeTerProtocolEngine(ProtocolEngine):
                     session_id=sid,
                     source_id=rx_event.tx_node_id,
                     dest_id=rt.node_id,
-                    link_id=self.default_data_link_id,
+                    link_id=init_s2s_lid,
                     bandwidth_khz=self.config.bandwidth_khz,
                     acm_policy=self.acm_policy,
                     lc_tx=lc_tx,

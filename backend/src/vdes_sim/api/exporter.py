@@ -165,8 +165,20 @@ def export_job_markdown(job: JobRecord) -> str:
                     "",
                     f"- **AIS Goodput Scope**: {scope_desc} (aligned with `12.6 kbps` dual-channel single-collision-domain ceiling)",
                     f"- **AIS Wide-Area Spatial Aggregate Goodput**: {d.ais_spatial_aggregate_goodput_kbps:.3f} kbps (equivalent spatial reuse factor: {d.ais_spatial_reuse_factor:.2f}x)",
-                    f"- **AIS-LR CH 75/76 (Msg 27, separate from AIS 1/2)**: {d.ais_msg27_rx_decoded} decoded / {d.ais_msg27_tx_count} TX ({d.ais_msg27_goodput_kbps:.3f} kbps)",
+                    f"- **AIS-LR CH 75/76 (Msg 27, separate from AIS 1/2)**: {d.ais_msg27_rx_decoded} decoded / {d.ais_msg27_tx_count} TX ({d.ais_msg27_goodput_kbps:.3f} kbps) [CH75: {d.ais_msg27_ch75_decoded}/{d.ais_msg27_ch75_tx_count}, CH76: {d.ais_msg27_ch76_decoded}/{d.ais_msg27_ch76_tx_count}]",
                 ]
+            )
+
+        if "asm" in res.subsystems and res.diagnostics.asm_sat_link4_tx_count > 0:
+            d = res.diagnostics
+            lines.append(
+                f"- **ASM Satellite Uplink (Link ID 4, 8 ms guard)**: {d.asm_sat_link4_rx_decoded} decoded / {d.asm_sat_link4_tx_count} TX (scope: `{d.asm_goodput_scope}`)"
+            )
+
+        if "vde_sat" in res.subsystems:
+            d = res.diagnostics
+            lines.append(
+                f"- **VDE-SAT Link IDs**: UL `{d.vde_sat_ul_link_id_counts}` | DL `{d.vde_sat_dl_link_id_counts}` | PFD Clamped: {d.vde_sat_pfd_clamped_tx} | UL/DL Sessions Completed: {d.vde_sat_ul_sessions_completed}/{d.vde_sat_dl_sessions_completed}"
             )
 
         lines.extend(

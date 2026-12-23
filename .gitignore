@@ -25,15 +25,25 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 frontend/coverage/
+desktop/node_modules/
 *.log
 npm-debug.log*
 pnpm-debug.log*
+
+# Desktop Packaging Artifacts (PyInstaller & electron-builder outputs)
+packaging/build/
+packaging/dist/
+release/
 
 # Environment & Local Exports
 .env
 .env.local
 exports/
 *.tmp
+
+# User-saved custom simulation scenarios (keep directory placeholder)
+scenarios/custom/*.yaml
+!scenarios/custom/.gitkeep
 
 # ITU Copyrighted Standard PDFs (kept locally in docs/standards/, not committed to Git history)
 docs/standards/*.pdf

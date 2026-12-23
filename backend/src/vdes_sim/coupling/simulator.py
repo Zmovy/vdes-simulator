@@ -135,28 +135,57 @@ class PeriodicTrafficGenerator(BaseTrafficGenerator):
 
 
 class BurstStormTrafficGenerator(BaseTrafficGenerator):
-    """Windowed high-concurrency emergency storm burst generator (SPEC.md § 5.1 & § 5.2)."""
+    """Windowed high-concurrency emergency storm burst generator (SPEC.md § 5.1 & § 5.2).
+
+    Differentiates short emergency message storms from long-session requests so long
+    transfers scale proportionally to their configured arrival rate instead of firing
+    uniformly on every vessel simultaneously.
+    """
 
     def __init__(
         self,
         start_slot: int = 200,
         end_slot: int = 950,
         burst_count_per_node: int = 2,
+        *,
+        rate_per_node_per_min: float | None = None,
+        is_long_session: bool = False,
     ) -> None:
         self.start_slot = max(0, start_slot)
         self.end_slot = max(self.start_slot + 1, end_slot)
         self.burst_count_per_node = max(1, burst_count_per_node)
+        self.rate_per_node_per_min = rate_per_node_per_min
+        self.is_long_session = is_long_session
         self._schedule: dict[int, list[int]] | None = None
 
     def _ensure_schedule(self, node_ids: list[int], rng: Any) -> dict[int, list[int]]:
         if self._schedule is None:
             sched: dict[int, list[int]] = {}
-            for nid in node_ids:
-                slots = rng.integers(
-                    self.start_slot, self.end_slot, size=self.burst_count_per_node
-                )
-                for s in slots:
-                    sched.setdefault(int(s), []).append(nid)
+            if self.is_long_session:
+                # Long sessions during an emergency storm: trigger a realistic rate-scaled
+                # subset of vessels inside the storm window rather than N*burst_count_per_node
+                rate = self.rate_per_node_per_min if self.rate_per_node_per_min is not None else 0.1
+                win_min = max(0.15, (self.end_slot - self.start_slot) / float(SLOTS_PER_FRAME))
+                target = int(round(len(node_ids) * rate * win_min * max(1, self.burst_count_per_node)))
+                total_sessions = max(2, min(len(node_ids), max(4, target), 24))
+                chosen_nodes = rng.choice(node_ids, size=min(total_sessions, len(node_ids)), replace=False)
+                for nid in chosen_nodes:
+                    s = int(rng.integers(self.start_slot, self.end_slot))
+                    sched.setdefault(s, []).append(int(nid))
+            else:
+                # Short emergency storm messages: rate-modulated concurrency across fleet
+                if self.rate_per_node_per_min is not None and self.rate_per_node_per_min < 0.6:
+                    frac = min(1.0, max(0.25, self.rate_per_node_per_min / 0.6))
+                    k = max(1, int(round(len(node_ids) * frac)))
+                    active_nodes = [int(x) for x in rng.choice(node_ids, size=k, replace=False)]
+                    per_node = max(1, (self.burst_count_per_node + 1) // 2)
+                else:
+                    active_nodes = list(node_ids)
+                    per_node = self.burst_count_per_node
+                for nid in active_nodes:
+                    slots = rng.integers(self.start_slot, self.end_slot, size=per_node)
+                    for s in slots:
+                        sched.setdefault(int(s), []).append(nid)
             self._schedule = sched
         return self._schedule
 
@@ -269,7 +298,8 @@ class WaterfallData(BaseModel):
         default_factory=lambda: [
             "ais1",
             "ais2",
-            "ch75_76",
+            "ch75",
+            "ch76",
             "asm1",
             "asm2",
             "vde_ter_lower",
@@ -353,10 +383,17 @@ class ProtocolDiagnostics(BaseModel):
     ais_msg27_tx_count: int = 0
     ais_msg27_rx_decoded: int = 0
     ais_msg27_goodput_kbps: float = 0.0
+    ais_msg27_ch75_tx_count: int = 0
+    ais_msg27_ch76_tx_count: int = 0
+    ais_msg27_ch75_decoded: int = 0
+    ais_msg27_ch76_decoded: int = 0
     asm_load_ch1: float = 0.0
     asm_load_ch2: float = 0.0
     asm_quiet_time_triggers: int = 0
     asm_rate_limit_blocks: int = 0
+    asm_sat_link4_tx_count: int = 0
+    asm_sat_link4_rx_decoded: int = 0
+    asm_goodput_scope: str = "terrestrial_single_cell"
     vde_ter_acm_link_changes: int = 0
     vde_ter_borrowed_lc_rac_tx: int = 0
     vde_ter_short_92_pdr: float = 1.0
@@ -368,7 +405,13 @@ class ProtocolDiagnostics(BaseModel):
     vde_sat_rac_rate_limited: int = 0
     vde_sat_ul_var_short_tx: int = 0
     vde_sat_ul_sessions_completed: int = 0
+    vde_sat_ul_sessions_failed: int = 0
     vde_sat_dl_sessions_completed: int = 0
+    vde_sat_acm_link_changes: int = 0
+    vde_sat_ul_link_id_counts: dict[str, int] = Field(default_factory=dict)
+    vde_sat_dl_link_id_counts: dict[str, int] = Field(default_factory=dict)
+    vde_sat_ul_msg_type_counts: dict[str, int] = Field(default_factory=dict)
+    vde_sat_dl_msg_type_counts: dict[str, int] = Field(default_factory=dict)
     vde_sat_elevation_samples: list[dict[str, float]] = Field(default_factory=list)
 
 
@@ -410,8 +453,10 @@ def _offset_geopoint_nm(origin: GeoPoint, dist_nm: float, bearing_deg: float) ->
 
 
 def _channel_to_lane(channel: ChannelId) -> str:
-    if channel in (ChannelId.CH75, ChannelId.CH76):
-        return "ch75_76"
+    if channel == ChannelId.CH75:
+        return "ch75"
+    if channel == ChannelId.CH76:
+        return "ch76"
     if channel.value.startswith("vde_sat_") and channel.value.endswith("_ul"):
         return "vde_sat_ul"
     if channel.value.startswith("vde_sat_") and channel.value.endswith("_dl"):
@@ -698,6 +743,13 @@ class VdesSimulator:
             if config.phy.ship_noise_mode == "ship_emi"
             else SHIP_N0_DBM_HZ
         )
+        # Combine satellite receiver thermal N0 with optional external co-channel I0 (M.2092-2 Table 61)
+        if config.phy.sat_external_i0_dbw_hz is not None:
+            n0_mw_hz = 10.0 ** (SAT_N0_DBM_HZ / 10.0)
+            i0_mw_hz = 10.0 ** ((config.phy.sat_external_i0_dbw_hz + 30.0) / 10.0)
+            self.sat_noise_dbm_hz: float = 10.0 * math.log10(n0_mw_hz + i0_mw_hz)
+        else:
+            self.sat_noise_dbm_hz = SAT_N0_DBM_HZ
 
         # Build protocol sub-engines
         self.ais_engine: AisProtocolEngine | None = None
@@ -906,6 +958,7 @@ class VdesSimulator:
                     rac_backoff_policy_name=cfg.vde_sat.rac_backoff_policy,
                     per_model=cfg.phy.per_model,
                     ship_noise_density_dbm_hz=self.ship_noise_dbm_hz,
+                    sat_external_i0_dbw_hz=cfg.phy.sat_external_i0_dbw_hz,
                 ),
             )
             self._engines[SubsystemType.VDE_SAT] = self.vde_sat_engine
@@ -924,13 +977,17 @@ class VdesSimulator:
             )
             self.arbiter.set_node_service_area(v.node_id, inside)
 
-    def _make_generator(self, rate_per_node_per_min: float) -> BaseTrafficGenerator:
+    def _make_generator(
+        self, rate_per_node_per_min: float, *, is_long_session: bool = False
+    ) -> BaseTrafficGenerator:
         tcfg = self.config.traffic
         if tcfg.generator == "burst_storm":
             return BurstStormTrafficGenerator(
                 start_slot=tcfg.storm_start_slot,
                 end_slot=tcfg.storm_end_slot,
                 burst_count_per_node=tcfg.storm_msgs_per_vessel,
+                rate_per_node_per_min=rate_per_node_per_min,
+                is_long_session=is_long_session,
             )
         if tcfg.generator == "periodic":
             period = (
@@ -941,9 +998,20 @@ class VdesSimulator:
             return PeriodicTrafficGenerator(period_slots=period, stagger=True)
         return PoissonTrafficGenerator(rate_per_node_per_min=rate_per_node_per_min)
 
-    def _pick_dest_vessel(self, src_id: int) -> int:
+    def _pick_dest_vessel(self, src_id: int, *, prefer_nearby_nm: float | None = None) -> int:
         if len(self.vessels) <= 1:
             return self.shore_stations[0].node_id if self.shore_stations else src_id
+        if prefer_nearby_nm is not None:
+            src_v = next((v for v in self.vessels if v.node_id == src_id), None)
+            if src_v is not None:
+                nearby = [
+                    v.node_id
+                    for v in self.vessels
+                    if v.node_id != src_id
+                    and haversine_distance_nm(src_v.position, v.position) <= prefer_nearby_nm
+                ]
+                if nearby:
+                    return nearby[int(self.traffic_rng.integers(0, len(nearby)))]
         for _ in range(4):
             cand = self.vessels[int(self.traffic_rng.integers(0, len(self.vessels)))].node_id
             if cand != src_id:
@@ -988,7 +1056,7 @@ class VdesSimulator:
             else None
         )
         ter_long_gen = (
-            self._make_generator(tcfg.vde_ter_long_rate_per_vessel_per_min)
+            self._make_generator(tcfg.vde_ter_long_rate_per_vessel_per_min, is_long_session=True)
             if self.vde_ter_engine is not None and tcfg.vde_ter_long_rate_per_vessel_per_min > 0.0
             else None
         )
@@ -998,7 +1066,7 @@ class VdesSimulator:
             else None
         )
         sat_ul_long_gen = (
-            self._make_generator(tcfg.vde_sat_ul_long_rate_per_vessel_per_min)
+            self._make_generator(tcfg.vde_sat_ul_long_rate_per_vessel_per_min, is_long_session=True)
             if self.vde_sat_engine is not None and tcfg.vde_sat_ul_long_rate_per_vessel_per_min > 0.0
             else None
         )
@@ -1052,13 +1120,33 @@ class VdesSimulator:
         }
         ais_sat_msg27_decoded: int = 0
         ais_msg27_goodput_bits: int = 0
+        ais_msg27_ch75_tx_count: int = 0
+        ais_msg27_ch76_tx_count: int = 0
+        ais_msg27_ch75_decoded: int = 0
+        ais_msg27_ch76_decoded: int = 0
 
+        asm_use_sat_scope = (
+            bool(self.satellites)
+            and not bool(self.shore_stations)
+            and cfg.asm.enable_satellite_uplink
+        )
+        asm_goodput_scope = (
+            "satellite_single_receiver" if asm_use_sat_scope else "terrestrial_single_cell"
+        )
         asm_spatial_goodput_bits: int = 0
         asm_terr_single_cell_bits_sum: float = 0.0
+        asm_sat_single_rx_bits: int = 0
+        asm_sat_link4_rx_decoded: int = 0
 
         signaling_slots_used: int = 0
         vde_ter_link_id_counts: dict[str, int] = {}
+        vde_sat_ul_link_id_counts: dict[str, int] = {}
+        vde_sat_dl_link_id_counts: dict[str, int] = {}
+        vde_sat_ul_msg_type_counts: dict[str, int] = {}
+        vde_sat_dl_msg_type_counts: dict[str, int] = {}
         sat_elevation_samples: list[dict[str, float]] = []
+        sat_elev_sample_stride = max(1, total_slots // 50)
+        last_sat_elev_sample_slot = -sat_elev_sample_stride
 
         base_prop_model = (
             "maritime_two_ray"
@@ -1116,21 +1204,34 @@ class VdesSimulator:
             if asm_gen is not None and self.asm_engine is not None:
                 for arr in asm_gen.generate_arrivals(gslot, vessel_ids, self.traffic_rng):
                     nid = int(arr["node_id"])
-                    is_addr = float(self.traffic_rng.random()) < tcfg.asm_addressed_ratio
-                    dest = (
-                        self.shore_stations[0].node_id
-                        if (is_addr and self.shore_stations)
-                        else (self._pick_dest_vessel(nid) if is_addr else None)
+                    use_sat_asm = (
+                        cfg.asm.enable_satellite_uplink
+                        and bool(self.satellites)
+                        and float(self.traffic_rng.random()) < cfg.asm.satellite_uplink_ratio
                     )
-                    msg_t = AsmMessageType.ADDRESSED if dest is not None else AsmMessageType.BROADCAST
+                    if use_sat_asm:
+                        # M.2092-2 Table 7 & Table 28: Link ID 4 satellite uplink (8 ms guard, <= 864 bits broadcast)
+                        msg_t = AsmMessageType.BROADCAST
+                        dest = None
+                        payload_bits = min(tcfg.asm_payload_bits, 864)
+                    else:
+                        is_addr = float(self.traffic_rng.random()) < tcfg.asm_addressed_ratio
+                        dest = (
+                            self.shore_stations[0].node_id
+                            if (is_addr and self.shore_stations)
+                            else (self._pick_dest_vessel(nid, prefer_nearby_nm=20.0) if is_addr else None)
+                        )
+                        msg_t = AsmMessageType.ADDRESSED if dest is not None else AsmMessageType.BROADCAST
+                        payload_bits = tcfg.asm_payload_bits
                     self.asm_engine.enqueue_message(
                         nid,
                         AsmMessageRequest(
                             msg_type=msg_t,
-                            payload_bits=tcfg.asm_payload_bits,
+                            payload_bits=payload_bits,
                             created_global_slot=gslot,
                             dest_node_id=dest,
                             use_fec=cfg.asm.use_fec,
+                            satellite=use_sat_asm,
                         ),
                     )
                     tx_created_slot.setdefault((SubsystemType.ASM, nid), []).append(gslot)
@@ -1143,7 +1244,7 @@ class VdesSimulator:
                         dest = (
                             self.shore_stations[0].node_id
                             if self.shore_stations
-                            else self._pick_dest_vessel(nid)
+                            else self._pick_dest_vessel(nid, prefer_nearby_nm=18.0)
                         )
                         msg_t = VdeTerMessageType.SHORT_DATA_ACK
                     else:
@@ -1165,7 +1266,7 @@ class VdesSimulator:
                     nid = int(arr["node_id"])
                     is_s2s = float(self.traffic_rng.random()) < tcfg.vde_ter_s2s_ratio
                     dest = (
-                        self._pick_dest_vessel(nid)
+                        self._pick_dest_vessel(nid, prefer_nearby_nm=18.0)
                         if (is_s2s or not self.shore_stations)
                         else self.shore_stations[0].node_id
                     )
@@ -1180,10 +1281,16 @@ class VdesSimulator:
                     tx_created_slot.setdefault((SubsystemType.VDE_TER, nid), []).append(gslot)
 
             if sat_ul_short_gen is not None and self.vde_sat_engine is not None:
+                tiers = tcfg.vde_sat_ul_short_payload_tiers
                 for arr in sat_ul_short_gen.generate_arrivals(gslot, vessel_ids, self.traffic_rng):
                     nid = int(arr["node_id"])
                     want_ack = float(self.traffic_rng.random()) < tcfg.vde_sat_ul_short_ack_ratio
-                    if cfg.vde_sat.enable_variable_short_messages and tcfg.vde_sat_ul_short_payload_bytes > 5:
+                    payload_b = (
+                        int(tiers[int(self.traffic_rng.integers(0, len(tiers)))])
+                        if tiers
+                        else tcfg.vde_sat_ul_short_payload_bytes
+                    )
+                    if cfg.vde_sat.enable_variable_short_messages and payload_b > 5:
                         msg_t = (
                             VdeSatMessageType.VAR_UL_SHORT_ACK
                             if want_ack
@@ -1198,7 +1305,7 @@ class VdesSimulator:
                     self.vde_sat_engine.enqueue_uplink_short_message(
                         nid,
                         msg_t,
-                        payload_bytes=tcfg.vde_sat_ul_short_payload_bytes,
+                        payload_bytes=payload_b,
                         dest_node_id=self.satellites[0].node_id if want_ack else 0,
                         created_global_slot=gslot,
                     )
@@ -1215,7 +1322,6 @@ class VdesSimulator:
                             created_global_slot=gslot,
                         )
                     )
-                    tx_created_slot.setdefault((SubsystemType.VDE_SAT, nid), []).append(gslot)
 
             if sat_dl_long_gen is not None and self.vde_sat_engine is not None and vessel_ids:
                 for _arr in sat_dl_long_gen.generate_arrivals(
@@ -1292,10 +1398,33 @@ class VdesSimulator:
                 granted_by_sub[prop.subsystem].append(prop)
                 self.ledger.record_internal_tx(prop.node_id, prop.channel, gslot, prop.num_slots)
 
-                # Track VDE-TER Link ID histogram & signaling slot count
-                if prop.subsystem == SubsystemType.VDE_TER and prop.link_id is not None:
+                # Track VDE-TER & VDE-SAT Link ID / message-type histograms & LAIS CH75/76 counts
+                if prop.subsystem == SubsystemType.AIS:
+                    if prop.channel == ChannelId.CH75:
+                        ais_msg27_ch75_tx_count += 1
+                    elif prop.channel == ChannelId.CH76:
+                        ais_msg27_ch76_tx_count += 1
+                elif prop.subsystem == SubsystemType.VDE_TER and prop.link_id is not None:
                     k = str(prop.link_id)
                     vde_ter_link_id_counts[k] = vde_ter_link_id_counts.get(k, 0) + 1
+                elif prop.subsystem == SubsystemType.VDE_SAT:
+                    mt_label = f"#{prop.payload_meta.get('msg_type', '')}" if prop.payload_meta.get("msg_type") is not None else str(prop.payload_meta.get("kind", ""))
+                    if prop.is_uplink:
+                        if prop.link_id is not None:
+                            k = str(prop.link_id)
+                            vde_sat_ul_link_id_counts[k] = vde_sat_ul_link_id_counts.get(k, 0) + 1
+                        if mt_label:
+                            vde_sat_ul_msg_type_counts[mt_label] = (
+                                vde_sat_ul_msg_type_counts.get(mt_label, 0) + 1
+                            )
+                    else:
+                        if prop.link_id is not None:
+                            k = str(prop.link_id)
+                            vde_sat_dl_link_id_counts[k] = vde_sat_dl_link_id_counts.get(k, 0) + 1
+                        if mt_label:
+                            vde_sat_dl_msg_type_counts[mt_label] = (
+                                vde_sat_dl_msg_type_counts.get(mt_label, 0) + 1
+                            )
 
                 msg_t_val = str(prop.payload_meta.get("msg_type", ""))
                 is_signaling = prop.payload_meta.get("kind") in (
@@ -1439,7 +1568,7 @@ class VdesSimulator:
 
                     for i, p in enumerate(ch_props):
                         valid_js = np.flatnonzero(
-                            np.isfinite(rx_pwrs[i]) & (rx_pwrs[i] >= AIS_SENSITIVITY_DBM - 15.0)
+                            np.isfinite(rx_pwrs[i]) & (rx_pwrs[i] >= AIS_SENSITIVITY_DBM - 3.0)
                         )
                         any_decoded = False
                         any_collision = False
@@ -1634,6 +1763,10 @@ class VdesSimulator:
                             win_m27 = int(dec_m27[int(np.argmax(rx_sat[dec_m27, 0]))])
                             ais_sat_msg27_decoded += 1
                             ais_msg27_goodput_bits += ch_props[win_m27].payload_bits
+                            if ch == ChannelId.CH75:
+                                ais_msg27_ch75_decoded += 1
+                            elif ch == ChannelId.CH76:
+                                ais_msg27_ch76_decoded += 1
                         for i, p in enumerate(ch_props):
                             wf_k = wf_key_by_prop_id.get(id(p))
                             if wf_k is not None:
@@ -1723,8 +1856,15 @@ class VdesSimulator:
                         any_dec = False
                         any_coll = False
                         best_sinr = None
+                        dest_asm = p.dest_node_id
                         for j, rx_node in enumerate(all_terr_nodes):
-                            if not math.isfinite(rx_pwrs[i, j]):
+                            rp_val = float(rx_pwrs[i, j])
+                            if not math.isfinite(rp_val):
+                                continue
+                            # Filter out-of-range broadcast/non-addressed receivers beyond VHF detection
+                            # sensitivity (-118 dBm) while always evaluating intended unicast destination
+                            is_intended_dest = dest_asm is not None and dest_asm == rx_node.node_id
+                            if not is_intended_dest and rp_val < -118.0:
                                 continue
                             dec_ok = bool(res.decoded_ok[i, j])
                             coll = bool(res.collision[i, j])
@@ -1741,7 +1881,7 @@ class VdesSimulator:
                                     subsystem=SubsystemType.ASM,
                                     channel=ch,
                                     global_slot=gslot,
-                                    rx_power_dbm=float(rx_pwrs[i, j]),
+                                    rx_power_dbm=rp_val,
                                     sinr_db=float(res.sinr_db[i, j]),
                                     c_n0_i0_db_hz=float(res.c_n0_i0_db_hz[i, j]),
                                     cqi=int(res.cqi[i, j]),
@@ -1800,6 +1940,114 @@ class VdesSimulator:
                             if bool(np.any(sub_dec[r_idx])) and asm_node_bits[tx_idx] == 0.0:
                                 asm_node_bits[tx_idx] = sub_bits[r_idx]
                         asm_terr_single_cell_bits_sum += float(np.sum(asm_node_bits))
+
+                    # Satellite ASM1/ASM2 reception for Link ID 4 uplink bursts (M.2092-2 Table 7, 8 ms guard)
+                    if self.satellites and any(
+                        id(b.proposal) in starting_ids and b.proposal.link_id == 4
+                        for b in ch_bursts
+                    ):
+                        sat = self.satellites[0]
+                        rx_sat_asm = np.full((n_tx, 1), -np.inf, dtype=np.float64)
+                        delays_sat_asm = np.zeros(n_tx, dtype=np.float64)
+                        overlap_asm = np.zeros((n_tx, n_tx), dtype=np.float64)
+                        for i, b in enumerate(ch_bursts):
+                            v_node = all_terr_nodes[tx_indices[i]]
+                            elev, slant_km, _ = leo_elevation_and_slant_range(
+                                v_node.position, sat.subsatellite_point, altitude_km=sat.altitude_km
+                            )
+                            if elev >= sat.min_elevation_deg:
+                                bu = compute_sat_uplink_budget(
+                                    elev,
+                                    ship_tx_power_w=b.proposal.power_w,
+                                    freq_mhz=freq_mhz,
+                                    altitude_km=sat.altitude_km,
+                                    external_i0_dbw_hz=cfg.phy.sat_external_i0_dbw_hz,
+                                )
+                                rx_sat_asm[i, 0] = bu.rx_power_dbm
+                                delays_sat_asm[i] = propagation_delay_ms(slant_km)
+                            for k, bk in enumerate(ch_bursts):
+                                if i == k:
+                                    continue
+                                ov_start = max(b.start_slot, bk.start_slot)
+                                ov_end = min(b.end_slot, bk.end_slot)
+                                if ov_end >= ov_start:
+                                    overlap_asm[i, k] = (ov_end - ov_start + 1) / float(
+                                        max(1, b.proposal.num_slots)
+                                    )
+
+                        res_sat_asm = evaluate_vdes_reception(
+                            rx_sat_asm,
+                            noise_density_dbm_hz=self.sat_noise_dbm_hz,
+                            link_ids=lids,
+                            overlap_matrix=overlap_asm,
+                            per_model=cfg.phy.per_model,
+                            rng=self.phy_rng,
+                        )
+                        sat_l4_indices = [
+                            i
+                            for i, b in enumerate(ch_bursts)
+                            if id(b.proposal) in starting_ids and b.proposal.link_id == 4
+                        ]
+                        # Single satellite receiver decodes at most one winning Link ID 4 burst per (ch, slot)
+                        dec_l4 = [
+                            i
+                            for i in sat_l4_indices
+                            if math.isfinite(rx_sat_asm[i, 0]) and bool(res_sat_asm.decoded_ok[i, 0])
+                        ]
+                        win_l4: int | None = (
+                            max(dec_l4, key=lambda idx: float(rx_sat_asm[idx, 0]))
+                            if dec_l4
+                            else None
+                        )
+                        for i in sat_l4_indices:
+                            b = ch_bursts[i]
+                            p = b.proposal
+                            rp_s = float(rx_sat_asm[i, 0])
+                            if not math.isfinite(rp_s):
+                                continue
+                            dec_ok = win_l4 == i
+                            coll_s = bool(res_sat_asm.collision[i, 0])
+                            sinr_s = float(res_sat_asm.sinr_db[i, 0])
+                            self.asm_engine.on_rx_burst(
+                                RxBurstEvent(
+                                    rx_node_id=sat.node_id,
+                                    tx_node_id=p.node_id,
+                                    subsystem=SubsystemType.ASM,
+                                    channel=ch,
+                                    global_slot=gslot,
+                                    rx_power_dbm=rp_s,
+                                    sinr_db=sinr_s,
+                                    c_n0_i0_db_hz=float(res_sat_asm.c_n0_i0_db_hz[i, 0]),
+                                    cqi=int(res_sat_asm.cqi[i, 0]),
+                                    per=float(res_sat_asm.per[i, 0]),
+                                    decoded_ok=dec_ok,
+                                    collision=coll_s,
+                                    captured=bool(res_sat_asm.captured[i, 0]) and dec_ok,
+                                    propagation_delay_ms=float(delays_sat_asm[i]),
+                                    link_id=p.link_id,
+                                    payload_meta=p.payload_meta,
+                                ),
+                                ctx,
+                            )
+                            if dec_ok:
+                                asm_sat_link4_rx_decoded += 1
+                                asm_sat_single_rx_bits += p.payload_bits
+                                asm_spatial_goodput_bits += p.payload_bits
+                                q = tx_created_slot.get((SubsystemType.ASM, p.node_id))
+                                if q:
+                                    latencies_by_sub[SubsystemType.ASM].append(
+                                        max(1, (gslot + p.num_slots) - q.pop(0)) * SLOT_DURATION_S
+                                    )
+                            if b.waterfall_key is not None:
+                                wf_agg.update_phy(
+                                    b.waterfall_key,
+                                    sinr_db=sinr_s if math.isfinite(sinr_s) else None,
+                                    status_override="collision" if (coll_s and not dec_ok) else None,
+                                    tx_node_id=p.node_id,
+                                    mmsi=self._mmsi_by_node.get(p.node_id, 0),
+                                    link_id=p.link_id,
+                                    msg_type=str(p.payload_meta.get("msg_type", "")),
+                                )
 
             # --- 4C: VDE-TER PHY (Lower / Upper Leg) ---
             ter_props = granted_by_sub[SubsystemType.VDE_TER]
@@ -1870,7 +2118,13 @@ class VdesSimulator:
                         any_coll = False
                         best_sinr = None
                         for j in rx_indices:
-                            if not math.isfinite(rx_pwrs[i, j]):
+                            rp_v = float(rx_pwrs[i, j])
+                            if not math.isfinite(rp_v):
+                                continue
+                            # Always evaluate intended unicast destination; filter out-of-range
+                            # broadcast / overheard receivers beyond VHF detection (-118 dBm)
+                            is_intended = dest is not None and dest != 0 and all_terr_nodes[j].node_id == dest
+                            if not is_intended and rp_v < -118.0:
                                 continue
                             dec_ok = bool(res.decoded_ok[i, j])
                             coll = bool(res.collision[i, j])
@@ -1887,7 +2141,7 @@ class VdesSimulator:
                                     subsystem=SubsystemType.VDE_TER,
                                     channel=ch,
                                     global_slot=gslot,
-                                    rx_power_dbm=float(rx_pwrs[i, j]),
+                                    rx_power_dbm=rp_v,
                                     sinr_db=float(res.sinr_db[i, j]),
                                     c_n0_i0_db_hz=float(res.c_n0_i0_db_hz[i, j]),
                                     cqi=int(res.cqi[i, j]),
@@ -1995,7 +2249,12 @@ class VdesSimulator:
                             if b in completing_dl:
                                 if budget.pfd_margin_db < 0.0 and cfg.vde_sat.enforce_pfd_mask:
                                     self.vde_sat_engine.pfd_clamped_tx_count += 1
-                                if j == 0 and len(sat_elevation_samples) < 60:
+                                if (
+                                    j == 0
+                                    and len(sat_elevation_samples) < 60
+                                    and (gslot - last_sat_elev_sample_slot) >= sat_elev_sample_stride
+                                ):
+                                    last_sat_elev_sample_slot = gslot
                                     sat_elevation_samples.append(
                                         {
                                             "time_s": round(ref.time_s, 1),
@@ -2070,6 +2329,7 @@ class VdesSimulator:
                                 ship_tx_power_w=b.proposal.power_w,
                                 freq_mhz=pair.ul_freq_mhz,
                                 altitude_km=sat.altitude_km,
+                                external_i0_dbw_hz=cfg.phy.sat_external_i0_dbw_hz,
                             )
                             rx_dbm_u[i, 0] = bu.rx_power_dbm
                             delays_u[i] = propagation_delay_ms(slant_km)
@@ -2085,7 +2345,7 @@ class VdesSimulator:
 
                     res_ul = evaluate_vdes_reception(
                         rx_dbm_u,
-                        noise_density_dbm_hz=SAT_N0_DBM_HZ,
+                        noise_density_dbm_hz=self.sat_noise_dbm_hz,
                         link_ids=lids_u,
                         overlap_matrix=overlap,
                         spreading_codes=scodes_u,
@@ -2128,11 +2388,11 @@ class VdesSimulator:
                                 int(VdeSatMessageType.DL_SHORT_ACK_RESP),
                             ):
                                 goodput_bits_by_sub[SubsystemType.VDE_SAT] += b.proposal.payload_bits
-                            q = tx_created_slot.get((SubsystemType.VDE_SAT, b.proposal.node_id))
-                            if q:
-                                latencies_by_sub[SubsystemType.VDE_SAT].append(
-                                    max(1, gslot - q.pop(0)) * SLOT_DURATION_S
-                                )
+                                q = tx_created_slot.get((SubsystemType.VDE_SAT, b.proposal.node_id))
+                                if q:
+                                    latencies_by_sub[SubsystemType.VDE_SAT].append(
+                                        max(1, gslot - q.pop(0)) * SLOT_DURATION_S
+                                    )
                         if b.waterfall_key is not None:
                             wf_agg.update_phy(
                                 b.waterfall_key,
@@ -2180,6 +2440,10 @@ class VdesSimulator:
             frame_event_counts=frame_event_counts,
             frame_raw_event_counts=frame_raw_event_counts,
             vde_ter_link_id_counts=vde_ter_link_id_counts,
+            vde_sat_ul_link_id_counts=vde_sat_ul_link_id_counts,
+            vde_sat_dl_link_id_counts=vde_sat_dl_link_id_counts,
+            vde_sat_ul_msg_type_counts=vde_sat_ul_msg_type_counts,
+            vde_sat_dl_msg_type_counts=vde_sat_dl_msg_type_counts,
             sat_elevation_samples=sat_elevation_samples,
             ais_goodput_scope=ais_goodput_scope,
             ais_use_sat_scope=ais_use_sat_scope,
@@ -2194,8 +2458,16 @@ class VdesSimulator:
             ais_sat_busy_slots=ais_sat_busy_slots,
             ais_sat_msg27_decoded=ais_sat_msg27_decoded,
             ais_msg27_goodput_bits=ais_msg27_goodput_bits,
+            ais_msg27_ch75_tx_count=ais_msg27_ch75_tx_count,
+            ais_msg27_ch76_tx_count=ais_msg27_ch76_tx_count,
+            ais_msg27_ch75_decoded=ais_msg27_ch75_decoded,
+            ais_msg27_ch76_decoded=ais_msg27_ch76_decoded,
+            asm_goodput_scope=asm_goodput_scope,
+            asm_use_sat_scope=asm_use_sat_scope,
             asm_spatial_goodput_bits=asm_spatial_goodput_bits,
             asm_terr_single_cell_bits_sum=asm_terr_single_cell_bits_sum,
+            asm_sat_single_rx_bits=asm_sat_single_rx_bits,
+            asm_sat_link4_rx_decoded=asm_sat_link4_rx_decoded,
         )
 
     def _assemble_result(
@@ -2213,6 +2485,10 @@ class VdesSimulator:
         frame_event_counts: dict[int, int],
         frame_raw_event_counts: dict[int, int],
         vde_ter_link_id_counts: dict[str, int],
+        vde_sat_ul_link_id_counts: dict[str, int],
+        vde_sat_dl_link_id_counts: dict[str, int],
+        vde_sat_ul_msg_type_counts: dict[str, int],
+        vde_sat_dl_msg_type_counts: dict[str, int],
         sat_elevation_samples: list[dict[str, float]],
         ais_goodput_scope: str,
         ais_use_sat_scope: bool,
@@ -2227,8 +2503,16 @@ class VdesSimulator:
         ais_sat_busy_slots: dict[ChannelId, set[int]],
         ais_sat_msg27_decoded: int,
         ais_msg27_goodput_bits: int,
+        ais_msg27_ch75_tx_count: int,
+        ais_msg27_ch76_tx_count: int,
+        ais_msg27_ch75_decoded: int,
+        ais_msg27_ch76_decoded: int,
+        asm_goodput_scope: str,
+        asm_use_sat_scope: bool,
         asm_spatial_goodput_bits: int,
         asm_terr_single_cell_bits_sum: float,
+        asm_sat_single_rx_bits: int,
+        asm_sat_link4_rx_decoded: int,
     ) -> SimulationResult:
         duration_s = max(SLOT_DURATION_S, total_slots * SLOT_DURATION_S)
         n_terr = max(1, num_terr_nodes)
@@ -2236,7 +2520,12 @@ class VdesSimulator:
         subsystems: dict[str, SubsystemMetrics] = {}
         diag = ProtocolDiagnostics(
             ais_goodput_scope=ais_goodput_scope,
+            asm_goodput_scope=asm_goodput_scope,
             vde_ter_link_id_counts=vde_ter_link_id_counts,
+            vde_sat_ul_link_id_counts=vde_sat_ul_link_id_counts,
+            vde_sat_dl_link_id_counts=vde_sat_dl_link_id_counts,
+            vde_sat_ul_msg_type_counts=vde_sat_ul_msg_type_counts,
+            vde_sat_dl_msg_type_counts=vde_sat_dl_msg_type_counts,
             vde_sat_elevation_samples=sat_elevation_samples,
         )
 
@@ -2316,15 +2605,26 @@ class VdesSimulator:
             diag.ais_msg27_tx_count = s.msg27_tx_count
             diag.ais_msg27_rx_decoded = ais_sat_msg27_decoded
             diag.ais_msg27_goodput_kbps = round(ais_msg27_kbps, 4)
+            diag.ais_msg27_ch75_tx_count = ais_msg27_ch75_tx_count
+            diag.ais_msg27_ch76_tx_count = ais_msg27_ch76_tx_count
+            diag.ais_msg27_ch75_decoded = ais_msg27_ch75_decoded
+            diag.ais_msg27_ch76_decoded = ais_msg27_ch76_decoded
 
         if self.asm_engine is not None:
             s_asm = self.asm_engine.build_summary(duration_frames)
             avg_l, p50_l, p95_l, p99_l = _compute_latency_stats(latencies_by_sub[SubsystemType.ASM])
             asm_spatial_kbps = (asm_spatial_goodput_bits / duration_s) / 1000.0
-            asm_kbps = min(
-                bounds.asm.ideal_throughput_kbps,
-                ((asm_terr_single_cell_bits_sum / float(n_terr)) / duration_s) / 1000.0,
-            )
+            if asm_use_sat_scope:
+                asm_kbps = min(
+                    bounds.asm.ideal_throughput_kbps,
+                    (asm_sat_single_rx_bits / duration_s) / 1000.0,
+                )
+            else:
+                asm_kbps = min(
+                    bounds.asm.ideal_throughput_kbps,
+                    (((asm_terr_single_cell_bits_sum / float(n_terr)) + asm_sat_single_rx_bits) / duration_s)
+                    / 1000.0,
+                )
             asm_reuse = max(1.0, asm_spatial_kbps / asm_kbps) if asm_kbps > 1e-6 else 1.0
             asm_load = 0.5 * (s_asm.channel_load_asm1 + s_asm.channel_load_asm2)
             subsystems["asm"] = SubsystemMetrics(
@@ -2338,7 +2638,7 @@ class VdesSimulator:
                 throughput_kbps=round(asm_kbps, 4),
                 spatial_aggregate_goodput_kbps=round(asm_spatial_kbps, 4),
                 spatial_reuse_factor=round(asm_reuse, 3),
-                goodput_scope="terrestrial_single_cell",
+                goodput_scope=asm_goodput_scope,
                 channel_load=round(asm_load, 4),
                 latency_avg_s=round(avg_l, 4),
                 latency_p50_s=round(p50_l, 4),
@@ -2351,6 +2651,8 @@ class VdesSimulator:
             diag.asm_load_ch2 = round(s_asm.channel_load_asm2, 4)
             diag.asm_quiet_time_triggers = s_asm.quiet_time_triggers
             diag.asm_rate_limit_blocks = s_asm.rate_limit_blocks
+            diag.asm_sat_link4_tx_count = s_asm.link_id_4_sat_tx_count
+            diag.asm_sat_link4_rx_decoded = asm_sat_link4_rx_decoded
 
         if self.vde_ter_engine is not None:
             eng = self.vde_ter_engine
@@ -2432,7 +2734,9 @@ class VdesSimulator:
             diag.vde_sat_rac_rate_limited = total_rl
             diag.vde_sat_ul_var_short_tx = seng.ul_var_short_tx
             diag.vde_sat_ul_sessions_completed = seng.ul_sessions_completed
+            diag.vde_sat_ul_sessions_failed = seng.ul_sessions_failed
             diag.vde_sat_dl_sessions_completed = seng.dl_sessions_completed
+            diag.vde_sat_acm_link_changes = seng.acm_link_changes
 
         # Aggregate overall metrics
         total_attempts = sum(m.rx_attempts for m in subsystems.values())

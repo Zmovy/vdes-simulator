@@ -1,6 +1,6 @@
 id: coastal_transition
 name: "近海/离岸过渡区"
-description: "岸站位于原点，船只分布在 15–60 NM 离岸走廊（TBB 覆盖区内外混合），量化 VDE-TER 边缘低 SNR 触发 ACM Link ID 19->18->17 吞吐阶梯与区外船间直连效率。"
+description: "岸站位于原点（TBB 覆盖 24 NM），船只分布在 8–32 NM 离岸走廊（覆盖区内外混合 + 轻度海况阴影衰落），真实展现 VDE-TER 边缘 ACM Link ID 19→18→17 调阶与区外船间直连（S2S Direct）。"
 mode: coupled
 duration_frames: 2
 seed: 102
@@ -8,9 +8,9 @@ topology:
   num_vessels: 60
   center_lat_deg: 31.20
   center_lon_deg: 121.80
-  area_radius_nm: 60.0
-  min_distance_nm: 15.0
-  max_distance_nm: 60.0
+  area_radius_nm: 32.0
+  min_distance_nm: 8.0
+  max_distance_nm: 32.0
   class_a_ratio: 0.70
   class_b_so_ratio: 0.20
   class_b_cs_ratio: 0.10
@@ -24,20 +24,20 @@ topology:
       name: "CoastalVTS-East"
       lat_deg: 31.20
       lon_deg: 121.80
-      antenna_height_m: 65.0
-      coverage_radius_nm: 30.0
+      antenna_height_m: 30.0
+      coverage_radius_nm: 24.0
       tx_power_w: 12.5
   leo_satellites: []
 phy:
   per_model: sigmoid
   propagation_model: maritime_two_ray
   ship_noise_mode: ship_emi
-  shadowing_std_db: 0.0
+  shadowing_std_db: 1.5
   colocated_half_duplex: true
   enforce_tbb_spectrum_sharing: true
 ais:
   enabled: true
-  enable_msg27: true
+  enable_msg27: false
   enable_static_msg5: false
   skip_init_listen: true
   reporting_interval_ref_s: 10.0
@@ -47,6 +47,7 @@ asm:
   use_fec: true
   default_link_id: 7
   tx_power_w: 12.5
+  enable_satellite_uplink: false
 vde_ter:
   enabled: true
   bandwidth_khz: 100
@@ -64,17 +65,17 @@ vde_sat:
 traffic:
   generator: poisson
   ais_ratdma_rate_per_vessel_per_min: 0.1
-  asm_short_rate_per_vessel_per_min: 0.5
+  asm_short_rate_per_vessel_per_min: 0.4
   asm_payload_bits: 512
   asm_addressed_ratio: 0.4
-  vde_ter_short_rate_per_vessel_per_min: 1.0
+  vde_ter_short_rate_per_vessel_per_min: 0.8
   vde_ter_short_payload_bytes: 120
   vde_ter_short_ack_ratio: 0.6
   vde_ter_long_rate_per_vessel_per_min: 0.25
-  vde_ter_long_payload_bytes: 6144
+  vde_ter_long_payload_bytes: 20480
   vde_ter_s2s_ratio: 0.45
 sla:
-  min_pdr: 0.90
+  min_pdr: 0.85
   max_avg_latency_s: 8.0
-  max_p95_latency_s: 15.0
+  max_p95_latency_s: 18.0
   max_ais_channel_load: 0.50

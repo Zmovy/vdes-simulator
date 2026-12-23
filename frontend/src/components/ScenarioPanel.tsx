@@ -4,6 +4,7 @@ import type {
   ChannelPairId,
   PluginCatalog,
   ScenarioConfig,
+  ScenarioSource,
   ScenarioSummary,
   SubsystemType,
   SweepFormConfig,
@@ -22,17 +23,26 @@ import { SlaConfigPanel } from "./SlaConfigPanel";
 export interface ScenarioPanelProps {
   presets: ScenarioSummary[];
   selectedScenarioId: string | null;
+  selectedScenarioSource?: ScenarioSource;
   scenario: ScenarioConfig | null;
+  isDirty?: boolean;
   plugins: PluginCatalog;
   bounds: AnalyticalBoundsSummary | null;
   sweepConfig: SweepFormConfig;
   isRunning: boolean;
   onSelectPreset: (scenarioId: string) => void;
   onUpdateScenario: (updater: (prev: ScenarioConfig) => ScenarioConfig) => void;
+  onToggleSubsystem?: (subsystem: SubsystemType, enabled: boolean) => void;
   onUpdateSweepConfig: (patch: Partial<SweepFormConfig>) => void;
   onRunSimulation: () => void;
   onRunSweep: () => void;
   onOpenYamlModal: () => void;
+  onOpenCreateScenario?: () => void;
+  onOpenVisualEditor?: () => void;
+  onOpenSaveAsCustom?: () => void;
+  onSaveCustomChanges?: () => void;
+  onRevertChanges?: () => void;
+  onDeleteCustomScenario?: (scenarioId: string) => void;
 }
 
 const SWEEP_PARAM_KEYS = Object.keys(SWEEP_PARAMETER_LABELS);
@@ -40,17 +50,26 @@ const SWEEP_PARAM_KEYS = Object.keys(SWEEP_PARAMETER_LABELS);
 export function ScenarioPanel({
   presets,
   selectedScenarioId,
+  selectedScenarioSource = "builtin",
   scenario,
+  isDirty = false,
   plugins,
   bounds,
   sweepConfig,
   isRunning,
   onSelectPreset,
   onUpdateScenario,
+  onToggleSubsystem,
   onUpdateSweepConfig,
   onRunSimulation,
   onRunSweep,
   onOpenYamlModal,
+  onOpenCreateScenario,
+  onOpenVisualEditor,
+  onOpenSaveAsCustom,
+  onSaveCustomChanges,
+  onRevertChanges,
+  onDeleteCustomScenario,
 }: ScenarioPanelProps) {
   const [openAdvanced, setOpenAdvanced] = useState({
     protocols: false,
@@ -60,6 +79,20 @@ export function ScenarioPanel({
   const toggleAdvanced = (key: keyof typeof openAdvanced) => {
     setOpenAdvanced((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const handleToggleSub = (sub: SubsystemType, checked: boolean) => {
+    if (onToggleSubsystem) {
+      onToggleSubsystem(sub, checked);
+      return;
+    }
+    onUpdateScenario((prev) => ({
+      ...prev,
+      [sub]: { ...prev[sub], enabled: checked },
+    }));
+  };
+
+  const builtinPresets = presets.filter((p) => (p.source ?? "builtin") === "builtin");
+  const customScenarios = presets.filter((p) => p.source === "custom");
 
   const inputCls =
     "mt-1 w-full rounded-md bg-white dark:bg-canvas-dark border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 focus:outline-none";
@@ -77,25 +110,46 @@ export function ScenarioPanel({
     : 0;
 
   return (
-    <aside className="w-full lg:w-[348px] xl:w-[372px] shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-surface-dark flex flex-col lg:overflow-y-auto">
-      {/* 1. Compact 2x2 Preset Scenarios Grid */}
-      <section className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+    <aside className="w-full lg:w-[356px] xl:w-[380px] shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-surface-dark flex flex-col lg:overflow-y-auto">
+      {/* 1. Built-in Presets & Custom Scenarios Management */}
+      <section className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+        <div className="flex items-center justify-between gap-1.5 flex-wrap">
           <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            预设仿真场景
+            内置预设场景
           </h2>
-          <button
-            type="button"
-            onClick={onOpenYamlModal}
-            disabled={!scenario}
-            className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-blue-700 dark:text-blue-400 hover:border-blue-400 transition-colors disabled:opacity-40"
-          >
-            YAML / JSON 配置
-          </button>
+          <div className="flex items-center gap-1">
+            {onOpenCreateScenario && (
+              <button
+                type="button"
+                onClick={onOpenCreateScenario}
+                className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-blue-500/40 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-500/25 transition-colors"
+              >
+                + 新建场景
+              </button>
+            )}
+            {onOpenVisualEditor && (
+              <button
+                type="button"
+                onClick={onOpenVisualEditor}
+                disabled={!scenario}
+                className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-slate-700 dark:text-slate-200 hover:border-blue-400 transition-colors disabled:opacity-40"
+              >
+                完整编辑器
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenYamlModal}
+              disabled={!scenario}
+              className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-blue-700 dark:text-blue-400 hover:border-blue-400 transition-colors disabled:opacity-40"
+            >
+              YAML
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
-          {presets.map((p) => {
+          {builtinPresets.map((p) => {
             const active = p.id === selectedScenarioId;
             return (
               <button
@@ -141,6 +195,112 @@ export function ScenarioPanel({
             );
           })}
         </div>
+
+        {/* My Custom Scenarios Section */}
+        <div className="pt-1 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              我的自定义场景（{customScenarios.length}）
+            </h3>
+            {onOpenSaveAsCustom && scenario && !isDirty && (
+              <button
+                type="button"
+                onClick={onOpenSaveAsCustom}
+                className="text-[11px] font-medium text-teal-700 dark:text-teal-400 hover:underline"
+              >
+                另存为自定义
+              </button>
+            )}
+          </div>
+
+          {customScenarios.length === 0 ? (
+            <div className="rounded-md border border-dashed border-slate-200 dark:border-slate-800 px-2.5 py-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              暂无保存的自定义场景，可点击「+ 新建场景」或修改预设后「另存为自定义」。
+            </div>
+          ) : (
+            <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+              {customScenarios.map((c) => {
+                const active = c.id === selectedScenarioId;
+                return (
+                  <div
+                    key={c.id}
+                    className={`flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 transition-all ${
+                      active
+                        ? "border-teal-600 dark:border-teal-400 bg-teal-50/70 dark:bg-teal-500/15"
+                        : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-subtle-dark/60 hover:border-slate-300"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectPreset(c.id)}
+                      title={c.description}
+                      className="flex-1 min-w-0 text-left"
+                    >
+                      <div className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                        {c.name}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        {c.num_vessels} 艘 · {c.duration_frames} 分钟 ·{" "}
+                        {c.active_subsystems.map((s) => SUBSYSTEM_LABELS[s] ?? s).join("/")}
+                      </div>
+                    </button>
+                    {onDeleteCustomScenario && (
+                      <button
+                        type="button"
+                        aria-label={`删除自定义场景 ${c.name}`}
+                        title="删除此自定义场景"
+                        onClick={() => onDeleteCustomScenario(c.id)}
+                        className="shrink-0 px-1.5 py-0.5 rounded text-[11px] text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Dirty / Unsaved Banner */}
+        {isDirty && scenario && (
+          <div className="rounded-lg border border-amber-200 dark:border-amber-500/40 bg-amber-50/80 dark:bg-amber-500/10 px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-amber-800 dark:text-amber-300">
+                已修改 · 未保存
+              </span>
+              {onRevertChanges && (
+                <button
+                  type="button"
+                  onClick={onRevertChanges}
+                  className="text-slate-600 dark:text-slate-300 hover:underline"
+                >
+                  还原默认
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {selectedScenarioSource === "custom" && onSaveCustomChanges && (
+                <button
+                  type="button"
+                  onClick={onSaveCustomChanges}
+                  className="flex-1 py-1 px-2 rounded-md text-[11px] font-medium bg-amber-600 hover:bg-amber-700 text-white"
+                >
+                  保存修改
+                </button>
+              )}
+              {onOpenSaveAsCustom && (
+                <button
+                  type="button"
+                  onClick={onOpenSaveAsCustom}
+                  className="flex-1 py-1 px-2 rounded-md text-[11px] font-medium border border-amber-400/60 bg-white dark:bg-surface-dark text-amber-800 dark:text-amber-200 hover:bg-amber-50"
+                >
+                  另存为自定义
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {!scenario ? (
@@ -236,7 +396,7 @@ export function ScenarioPanel({
               </label>
             )}
 
-            {/* Core Topology & Duration Inputs (Always Visible Above the Fold) */}
+            {/* Core Topology & Duration Inputs */}
             <div className="grid grid-cols-2 gap-2.5">
               <label className="block">
                 <span className="text-[11px] text-slate-600 dark:text-slate-400">船只总数（艘）</span>
@@ -337,7 +497,7 @@ export function ScenarioPanel({
             </div>
           </section>
 
-          {/* 3. Sweep Parameters (Compact, Ready for Quick Sweeps) */}
+          {/* 3. Sweep Parameters */}
           <section className="px-4 py-3 space-y-2">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -411,7 +571,7 @@ export function ScenarioPanel({
 
             {openAdvanced.protocols && (
               <div className="space-y-3 pt-3">
-                {/* Subsystem Enable Checkboxes */}
+                {/* Subsystem Enable Checkboxes with Smart Auto-Wiring */}
                 <div className="grid grid-cols-2 gap-1.5 text-xs">
                   <label
                     title="最高优先级 P1：船位安全广播与 SOTDMA"
@@ -420,66 +580,86 @@ export function ScenarioPanel({
                     <input
                       type="checkbox"
                       checked={scenario.ais.enabled}
-                      onChange={(e) =>
-                        onUpdateScenario((prev) => ({
-                          ...prev,
-                          ais: { ...prev.ais, enabled: e.target.checked },
-                        }))
-                      }
+                      onChange={(e) => handleToggleSub("ais", e.target.checked)}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                     <span className="text-slate-700 dark:text-slate-200">AIS（P1）</span>
                   </label>
                   <label
-                    title="次高优先级 P2：应用特定短消息与静默期控制"
+                    title="次高优先级 P2：应用特定短消息与静默期控制（勾选启用时自动补全默认业务速率）"
                     className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-subtle-dark px-2.5 py-1.5 cursor-pointer"
                   >
                     <input
                       type="checkbox"
                       checked={scenario.asm.enabled}
-                      onChange={(e) =>
-                        onUpdateScenario((prev) => ({
-                          ...prev,
-                          asm: { ...prev.asm, enabled: e.target.checked },
-                        }))
-                      }
+                      onChange={(e) => handleToggleSub("asm", e.target.checked)}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                     <span className="text-slate-700 dark:text-slate-200">ASM（P2）</span>
                   </label>
                   <label
-                    title="优先级 P3：岸站控制区地面高速数据交换"
+                    title="优先级 P3：岸站控制区地面高速数据交换（勾选启用时自动补全默认速率与岸站）"
                     className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-subtle-dark px-2.5 py-1.5 cursor-pointer"
                   >
                     <input
                       type="checkbox"
                       checked={scenario.vde_ter.enabled}
-                      onChange={(e) =>
-                        onUpdateScenario((prev) => ({
-                          ...prev,
-                          vde_ter: { ...prev.vde_ter, enabled: e.target.checked },
-                        }))
-                      }
+                      onChange={(e) => handleToggleSub("vde_ter", e.target.checked)}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                     <span className="text-slate-700 dark:text-slate-200">VDE-TER（P3）</span>
                   </label>
                   <label
-                    title="优先级 P4：600 km 低轨卫星通信链路"
+                    title="优先级 P4：600 km 低轨卫星通信链路（勾选启用时自动补全默认速率与 LEO 卫星）"
                     className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-subtle-dark px-2.5 py-1.5 cursor-pointer"
                   >
                     <input
                       type="checkbox"
                       checked={scenario.vde_sat.enabled}
+                      onChange={(e) => handleToggleSub("vde_sat", e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-slate-700 dark:text-slate-200">VDE-SAT（P4）</span>
+                  </label>
+                </div>
+
+                {/* Quick LAIS & ASM Satellite Uplink switches */}
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-canvas-dark/60 p-2.5 space-y-1.5 text-xs">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-slate-700 dark:text-slate-300">
+                      LAIS 长距 Msg 27（CH 75/76）
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={scenario.ais.enable_msg27}
                       onChange={(e) =>
                         onUpdateScenario((prev) => ({
                           ...prev,
-                          vde_sat: { ...prev.vde_sat, enabled: e.target.checked },
+                          ais: { ...prev.ais, enable_msg27: e.target.checked },
                         }))
                       }
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span className="text-slate-700 dark:text-slate-200">VDE-SAT（P4）</span>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-slate-700 dark:text-slate-300">
+                      ASM 卫星上行（Link ID 4）
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(scenario.asm.enable_satellite_uplink)}
+                      onChange={(e) =>
+                        onUpdateScenario((prev) => ({
+                          ...prev,
+                          asm: {
+                            ...prev.asm,
+                            enable_satellite_uplink: e.target.checked,
+                            default_link_id: e.target.checked ? 4 : prev.asm.default_link_id,
+                          },
+                        }))
+                      }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
                   </label>
                 </div>
 

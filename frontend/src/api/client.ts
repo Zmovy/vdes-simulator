@@ -5,6 +5,7 @@ import type {
   JobRecordResponse,
   ScenarioConfig,
   ScenarioListResponse,
+  ScenarioSummary,
   ScenarioValidationResult,
   SubmitSimulationResponse,
   SubmitSweepResponse,
@@ -61,6 +62,41 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ raw: rawText }),
     });
+  },
+
+  createCustomScenario(
+    config: ScenarioConfig,
+    overwrite = false
+  ): Promise<ScenarioSummary> {
+    const qs = overwrite ? "?overwrite=true" : "";
+    return requestJson<ScenarioSummary>(`${API_BASE}/scenarios/custom${qs}`, {
+      method: "POST",
+      body: JSON.stringify(config),
+    });
+  },
+
+  updateCustomScenario(
+    scenarioId: string,
+    config: ScenarioConfig
+  ): Promise<ScenarioSummary> {
+    return requestJson<ScenarioSummary>(
+      `${API_BASE}/scenarios/custom/${encodeURIComponent(scenarioId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(config),
+      }
+    );
+  },
+
+  deleteCustomScenario(
+    scenarioId: string
+  ): Promise<{ id: string; deleted: boolean }> {
+    return requestJson<{ id: string; deleted: boolean }>(
+      `${API_BASE}/scenarios/custom/${encodeURIComponent(scenarioId)}`,
+      {
+        method: "DELETE",
+      }
+    );
   },
 
   computeBounds(config: ScenarioConfig): Promise<AnalyticalBoundsSummary> {

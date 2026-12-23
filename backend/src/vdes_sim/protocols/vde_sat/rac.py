@@ -144,6 +144,7 @@ class SatRacAccessRequest:
     preferred_link_id: int | None = None
     priority: int = 0
     retries_used: int = 0
+    rate_limited_counted: bool = False
     meta: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -329,8 +330,11 @@ class VdeSatRacController:
         # Enforce 15-minute access limit on ship-originated requests (exempt #36 DL ACK)
         enforce_quota = count_against_quota and req.msg_type != VdeSatMessageType.DL_SHORT_ACK_RESP
         if enforce_quota and self.remaining_quota(current_global_slot, mac) <= 0:
-            self.rate_limited_count += 1
+            if not req.rate_limited_counted:
+                self.rate_limited_count += 1
+                req.rate_limited_counted = True
             return None
+        req.rate_limited_counted = False
 
         link_id = self.select_link_id_for_request(req, mac)
         if link_id is None:

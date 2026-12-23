@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiClient } from "../api/client";
-import type { WorkbenchTab } from "../api/types";
+import type { ScenarioConfig, WorkbenchTab } from "../api/types";
 import { CapacityDualTrackChart } from "../charts/CapacityDualTrackChart";
 import { DiagnosticsCharts } from "../charts/DiagnosticsCharts";
 import { EfficiencyLossChart } from "../charts/EfficiencyLossChart";
@@ -8,9 +8,17 @@ import { LatencyCdfChart } from "../charts/LatencyCdfChart";
 import { SlotWaterfallChart } from "../charts/SlotWaterfallChart";
 import { ExportBar } from "../components/ExportBar";
 import { HeaderBar } from "../components/HeaderBar";
+import {
+  ScenarioEditorModal,
+  type ScenarioEditorMode,
+} from "../components/ScenarioEditorModal";
 import { ScenarioPanel } from "../components/ScenarioPanel";
 import { YamlModal } from "../components/YamlModal";
-import { useWorkbenchState, workbenchStore } from "../stores/workbenchStore";
+import {
+  createBlankScenarioTemplate,
+  useWorkbenchState,
+  workbenchStore,
+} from "../stores/workbenchStore";
 import { SUBSYSTEM_LABELS } from "../utils/labels";
 
 const TABS: Array<{ id: WorkbenchTab; label: string }> = [
@@ -24,6 +32,9 @@ export function WorkbenchPage() {
   const state = useWorkbenchState();
   const [yamlModalOpen, setYamlModalOpen] = useState(false);
   const [yamlInitialText, setYamlInitialText] = useState("");
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorMode, setEditorMode] = useState<ScenarioEditorMode>("edit_builtin");
+  const [editorSeedScenario, setEditorSeedScenario] = useState<ScenarioConfig | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
 
   useEffect(() => {
@@ -39,6 +50,11 @@ export function WorkbenchPage() {
 
   const handleOpenYamlModal = async () => {
     if (!state.scenario) return;
+    if (state.isDirty) {
+      setYamlInitialText(JSON.stringify(state.scenario, null, 2));
+      setYamlModalOpen(true);
+      return;
+    }
     try {
       const yamlText = await apiClient.getScenarioYaml(state.scenario.id);
       setYamlInitialText(yamlText);
@@ -46,6 +62,26 @@ export function WorkbenchPage() {
       setYamlInitialText(JSON.stringify(state.scenario, null, 2));
     }
     setYamlModalOpen(true);
+  };
+
+  const handleOpenCreateScenario = () => {
+    setEditorSeedScenario(createBlankScenarioTemplate());
+    setEditorMode("create");
+    setEditorOpen(true);
+  };
+
+  const handleOpenVisualEditor = () => {
+    if (!state.scenario) return;
+    setEditorSeedScenario(state.scenario);
+    setEditorMode(state.selectedScenarioSource === "custom" ? "edit_custom" : "edit_builtin");
+    setEditorOpen(true);
+  };
+
+  const handleOpenSaveAsCustom = () => {
+    if (!state.scenario) return;
+    setEditorSeedScenario(state.scenario);
+    setEditorMode("save_as");
+    setEditorOpen(true);
   };
 
   // Show the most recently completed experiment type cleanly
@@ -115,6 +151,19 @@ export function WorkbenchPage() {
         onExport={(fmt) => void workbenchStore.exportJob(fmt)}
       />
 
+      {state.toastNotice && (
+        <div className="bg-blue-50 dark:bg-blue-500/10 border-b border-blue-200 dark:border-blue-500/30 px-5 py-2 text-xs text-blue-800 dark:text-blue-200 flex items-center justify-between gap-3">
+          <span>{state.toastNotice}</span>
+          <button
+            type="button"
+            onClick={() => workbenchStore.dismissNotice()}
+            className="text-[11px] font-medium underline shrink-0"
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
       {state.lastError && (
         <div className="bg-red-50 dark:bg-red-500/10 border-b border-red-200 dark:border-red-500/30 px-5 py-2 text-xs text-red-700 dark:text-red-300 flex items-center justify-between">
           <span>提示：{state.lastError}</span>
@@ -125,17 +174,28 @@ export function WorkbenchPage() {
         <ScenarioPanel
           presets={state.presets}
           selectedScenarioId={state.selectedScenarioId}
+          selectedScenarioSource={state.selectedScenarioSource}
           scenario={state.scenario}
+          isDirty={state.isDirty}
           plugins={state.plugins}
           bounds={state.bounds}
           sweepConfig={state.sweepConfig}
           isRunning={isRunning}
           onSelectPreset={(id) => void workbenchStore.selectPreset(id)}
           onUpdateScenario={(updater) => workbenchStore.updateScenario(updater)}
+          onToggleSubsystem={(sub, enabled) =>
+            workbenchStore.toggleSubsystemWithSmartDefaults(sub, enabled)
+          }
           onUpdateSweepConfig={(patch) => workbenchStore.updateSweepConfig(patch)}
           onRunSimulation={() => void workbenchStore.runSimulation()}
           onRunSweep={() => void workbenchStore.runSweep()}
           onOpenYamlModal={() => void handleOpenYamlModal()}
+          onOpenCreateScenario={handleOpenCreateScenario}
+          onOpenVisualEditor={handleOpenVisualEditor}
+          onOpenSaveAsCustom={handleOpenSaveAsCustom}
+          onSaveCustomChanges={() => void workbenchStore.saveCurrentCustomScenario()}
+          onRevertChanges={() => workbenchStore.revertScenarioChanges()}
+          onDeleteCustomScenario={(id) => void workbenchStore.deleteCustomScenario(id)}
         />
 
         <main className="flex-1 min-w-0 flex flex-col overflow-y-auto">
@@ -146,6 +206,16 @@ export function WorkbenchPage() {
                 <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                   {state.scenario.name}
                 </span>
+                {state.selectedScenarioSource === "custom" && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-teal-50 dark:bg-teal-500/15 text-teal-700 dark:text-teal-300 border border-teal-200/80 dark:border-teal-500/30">
+                    自定义
+                  </span>
+                )}
+                {state.isDirty && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-500/30">
+                    未保存
+                  </span>
+                )}
                 <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-500/30">
                   {state.scenario.mode === "coupled"
                     ? "全栈耦合模式"
@@ -444,6 +514,18 @@ export function WorkbenchPage() {
         onClose={() => setYamlModalOpen(false)}
         onValidate={(raw) => apiClient.validateScenarioRaw(raw)}
         onApply={(normalized) => workbenchStore.applyValidatedScenario(normalized)}
+      />
+
+      <ScenarioEditorModal
+        open={editorOpen}
+        mode={editorMode}
+        initialScenario={editorSeedScenario}
+        plugins={state.plugins}
+        onClose={() => setEditorOpen(false)}
+        onValidateRaw={(raw) => apiClient.validateScenarioRaw(raw)}
+        onSaveNew={(cfg, overwrite) => workbenchStore.saveNewCustomScenario(cfg, overwrite)}
+        onSaveExisting={(cfg) => workbenchStore.saveCurrentCustomScenario(cfg)}
+        onApplyTemporary={(cfg) => workbenchStore.applyValidatedScenario(cfg)}
       />
     </div>
   );

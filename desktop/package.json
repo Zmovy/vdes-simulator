@@ -1,0 +1,20 @@
+{
+  "name": "vdes-ais-simulator-desktop",
+  "version": "0.1.0",
+  "description": "VDES & AIS Communication Capacity & Traffic Simulation Platform Desktop Shell",
+  "author": "VDES & AIS Simulation Team",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac --config electron-builder.yml",
+    "dist:mac:arm64": "electron-builder --mac --arm64 --config electron-builder.yml",
+    "dist:mac:x64": "electron-builder --mac --x64 --config electron-builder.yml",
+    "dist:win": "electron-builder --win --x64 --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "^26.0.12"
+  }
+}

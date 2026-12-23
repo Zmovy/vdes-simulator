@@ -6,11 +6,28 @@ export interface JobWsHandlers {
   onClose?: (ev: CloseEvent) => void;
 }
 
-export function buildJobWsUrl(jobId: string): string {
-  const loc = typeof window !== "undefined" ? window.location : null;
+export interface WsLocationLike {
+  protocol: string;
+  host: string;
+}
+
+export function buildJobWsUrl(
+  jobId: string,
+  locationLike?: WsLocationLike | null
+): string {
+  const loc =
+    locationLike !== undefined
+      ? locationLike
+      : typeof window !== "undefined"
+        ? window.location
+        : null;
+  const encodedId = encodeURIComponent(jobId);
+  const host = loc?.host?.trim() ?? "";
+  if (!host) {
+    return `/api/v1/ws/jobs/${encodedId}`;
+  }
   const protocol = loc?.protocol === "https:" ? "wss:" : "ws:";
-  const host = loc?.host || "127.0.0.1:8000";
-  return `${protocol}//${host}/api/v1/ws/jobs/${encodeURIComponent(jobId)}`;
+  return `${protocol}//${host}/api/v1/ws/jobs/${encodedId}`;
 }
 
 export function subscribeJobProgress(

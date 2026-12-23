@@ -296,7 +296,7 @@
   - 系统等效噪声温度 $T_{\text{sys,ship}} = 1058.8\text{ K}$ ($30.2\text{ dBK}$)，固有 $N_0 = -168.4\text{ dBm/Hz}$；
   - 含船载电磁干扰基准（IEC 61993）：$N_0 + I_0 = -161.0\text{ dBm/Hz}$（对应 50 kHz 内 $-114.0\text{ dBm}$），支持在场景中切换“理想纯净噪声（−168.4）”或“船载典型干扰（−161.0）”。
 - **星载接收机噪声底（M.2092-2 Table 60）**：
-  - $T_{\text{sys,sat}} = 374.7\text{ K}$ ($25.7\text{ dBK}$)，固有 $N_0 = -202.9\text{ dBW/Hz} = -172.9\text{ dBm/Hz}$（含 1.0 dB 馈损），支持叠加地面 VHF 外部同频干扰底噪 $I_{0,\text{ext}}$。
+  - $T_{\text{sys,sat}} = 374.7\text{ K}$ ($25.7\text{ dBK}$)，固有 $N_0 = -202.9\text{ dBW/Hz} = -172.9\text{ dBm/Hz}$（含 1.0 dB 馈损），支持在 `PhyConfig.sat_external_i0_dbw_hz` 叠加地面 VHF 外部同频干扰底噪 $I_{0,\text{ext}}$，同步透传至 VDE-SAT 上行与 ASM Link ID 4 卫星上行链路预算及星载接收机有效噪底 $N_0 + I_0$。
 - **载噪比与 SINR 换算（§ A2-1.2.8）**：
   $$\frac{C}{N_0 + I_0}\;[\text{dB}\cdot\text{Hz}] = \text{SINR}_{\text{dB}} + 10\log_{10}(R_s)$$
 - **同频冲突与捕获效应（Capture Effect）**：
@@ -360,10 +360,10 @@
 
 | 场景 ID | 场景名称 | 地理拓扑与覆盖 | 节点构成与典型扫描维度 | 重点测试目标 |
 | :--- | :--- | :--- | :--- | :--- |
-| `port_dense` | **繁忙港口/海峡近岸高密区** | 30 NM × 30 NM 港区，1 座岸站位于中心（TBB 覆盖半径 25 NM） | Class A (60%) + Class B SO (25%) + Class B CS (15%)，扫描 50 → 1000 艘船；混合 AIS + ASM + VDE-TER 短/长报文 | 验证 AIS 50% 负载拐点、120 NM 复用、Class B SO 降频、全栈耦合下 VDE-TER 1-LC 保护及空闲 LC 借用增益 |
-| `coastal_transition` | **近海/离岸过渡区** | 岸站位于原点，船只分布在 15–60 NM 离岸走廊（覆盖区内外混合） | 扫描距离梯度与船数 20 → 300 艘；边缘低 SNR 触发 ACM 降速 + 区外船↔船 VDE-TER 自组织直连 | 量化 ACM Link ID 19→18→17 吞吐阶梯、边缘重传开销与区外 S2S 直连效率 |
-| `open_ocean_sat` | **远洋开阔海域卫星覆盖** | 直径 2000 km 远洋区域，1–2 颗 600 km LEO 卫星过境（仰角 5°–85° 动态变化） | 扫描 100 → 5000 艘远洋船；VDE-SAT RAC 短消息（Link ID 20 vs `#37/#38` 变长）、下行广播与上下行长报文 + AIS Msg 27 | 量化 PFD 掩模与仰角对链路的制约、180-slot RAC 饱和极限、UL 200-burst 滑窗与 DL DSCH 吞吐极限 |
-| `emergency_storm` | **突发应急/高并发接入风暴** | 40 NM 海域应急事件，岸站 + LEO 卫星双覆盖 | 固定 200–1000 艘船在 10–30 s 突发窗口内并发触发应急短消息与长报文资源请求 | 测试 RAC 雪崩碰撞、ASM 3× 强制静默期、VDE-TER 空闲 LC 借用与 VDE-SAT MAC SI 动态扩窗的拥塞恢复能力 |
+| `port_dense` | **繁忙港口/海峡近岸高密区** | 24 NM 直径港区，1 座岸站位于中心（TBB 覆盖半径 25 NM） | 默认 80 艘（Class A 60% / B SO 25% / B CS 15%），扫描 40 → 350+ 艘船；混合 AIS + ASM + VDE-TER 短/长报文 | 基准点 PDR/时延达标，向上扫参清晰呈现 AIS 50% 负载红线、120 NM 复用、Class B SO 降频、VDE-TER 1-LC 保护及空闲 LC 借用增益 |
+| `coastal_transition` | **近海/离岸过渡区** | 岸站位于原点（天线高 30 m、TBB 覆盖 24 NM），船只分布在 8–32 NM 离岸走廊（区内外混合 + 1.5 dB 阴影衰落） | 默认 60 艘（关闭 Msg 27），长报文 20 KB 跨多 TDMA 帧；覆盖区内外混合 + 邻船 S2S 直连 | 真实触发 VDE-TER ACM Link ID `19→18→17` 吞吐阶梯与区外船↔船自组织直连（`s2s_direct > 0`），整体 PDR 健康 |
+| `open_ocean_sat` | **远洋开阔海域卫星覆盖** | 380 NM 半径远洋区域，1 颗 600 km LEO 卫星动态过境（`-7.8 dBW` + 星载干扰 `sat_external_i0_dbw_hz = -199 dBW/Hz`） | 默认 120 艘 / 3 min；全栈耦合 AIS + LAIS（CH 75/76 跨 3 帧均衡）+ ASM 卫星上行（Link ID 4, 8 ms 保护）+ VDE-SAT（Pair A、`#37/#38` 多档位 `[60, 240, 480, 800]` B + 上下行长报文） | 完整展现远洋星载生态：CH 75/76 均衡解码、ASM Link ID 4 星载接收、VDE-SAT UL Link ID `20–24` & DL `25–27/32`、PFD 掩模钳位与 15 min 限流 |
+| `emergency_storm` | **突发应急/高并发接入风暴** | 36 NM 直径近海应急区，岸站 + 600 km LEO 卫星（中仰角有效过境段，避开全程天顶盲区）双覆盖 | 默认 120 艘 / 2 min；在 20 s 风暴窗口（slot 180–930）内四栈并发触发应急短消息风暴与按到达率缩放的适量长报文请求 | 检验 RAC 高并发碰撞、ASM 2×/3× 静默期、跨系统抢占、VDE-TER 空闲 LC 借用、VDE-SAT 动态扩窗及上下行长/短报文无死锁交付 |
 
 ### 5.3 SLA 容量拐点判定（Empirical Capacity Knee）
 扫参引擎沿指定自变量 $x \in \{\text{num\_vessels},\; \lambda_{\text{msg}}\}$ 自动执行多随机种子蒙特卡洛仿真（计算均值与 95% 置信区间），并判定**实际可达容量极限 $x_{\text{SLA}}^*$**：为所有满足以下全部可配置 SLA 约束的最大自变量值（支持相邻采样点线性插值定位拐点）：
@@ -375,3 +375,35 @@
   2. 随机接入碰撞与退避空耗；
   3. 物理层误包与 ARQ 重传；
   4. 静默期（ASM Quiet Time）与跨子系统抢占/自干扰阻塞（全栈耦合模式）。
+
+---
+
+## 6. 跨平台桌面端一体化打包与双端发布规格（Phase 8）
+
+### 6.1 目标发布形态与平台矩阵
+为面向非开发海事工程用户提供“零依赖、双击即用”的本地桌面端仿真软件，平台采用 **Electron 桌面壳 + PyInstaller (`onedir`) 后端 Sidecar + FastAPI 单源静态 SPA 托管** 架构：
+
+| 目标平台 | 默认架构 | 产出格式 | 输出目录 | 终端用户前置依赖 |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** | `arm64`（支持参数扩展 `x64`） | `.dmg` 安装镜像 + `.zip` 归档（内置 `.app`） | `release/` | 无需安装 Python / Node.js |
+| **Windows** | `x64` | NSIS 安装包（`.exe`，支持自定义安装路径与桌面快捷方式）+ 绿色免安装 `.zip` | `release/` | 无需安装 Python / Node.js |
+
+### 6.2 路径隔离与只读/可写边界
+打包应用在 macOS（`/Applications/*.app`）与 Windows（`C:\Program Files\...`）下安装目录均为只读，必须严格隔离只读内置资源与用户可写数据目录：
+- **只读内置资源目录**（兼容开发模式仓库根目录与 PyInstaller `sys._MEIPASS` / `_internal` 冻结目录）：
+  - 内置 4 大标准预设场景：`scenarios/*.yaml`（支持 `VDES_SCENARIOS_DIR` 环境变量覆写）；
+  - 前端编译静态资源：`frontend/dist/`（支持 `VDES_FRONTEND_DIST_DIR` 环境变量覆写）。
+- **用户可写数据目录**（用于用户自定义场景持久化、CSV/JSON/Markdown 导出与后端运行日志，支持 `VDES_DATA_DIR` 环境变量覆写）：
+  - **macOS**：`~/Library/Application Support/VDES-AIS-Simulator`
+  - **Windows**：`%APPDATA%/VDES-AIS-Simulator`
+  - **Linux/其他**：`${XDG_DATA_HOME:-~/.local/share}/VDES-AIS-Simulator`
+  - 常规开发模式（非冻结且未显式设置 `VDES_DATA_DIR`）仍兼容沿用仓库内 `scenarios/custom/`，保障开发工作流零回归。
+
+### 6.3 单源静态托管、健康检查与就绪握手规格
+- **单源静态 SPA 托管**：生产/打包模式下，FastAPI 挂载 `frontend/dist/assets` 静态资源并为前端路由提供 `index.html` SPA Fallback；路由拦截严格排除 `/api`、`/api/*`、`/ws`、`/ws/*`、`/docs`、`/redoc`、`/openapi.json`，保证不存在的 `/api/*` 路径仍返回 HTTP `404` JSON 而非 HTML。
+- **双路径健康检查**：同时暴露 `GET /api/health` 与 `GET /api/v1/health`，返回 `{status: "ok", version, standards}`。
+- **动态空闲端口与就绪信号**：后端打包入口支持 `--host 127.0.0.1 --port 0` 由 OS 分配空闲端口，完成端口绑定并准备就绪后立即向 `stdout` 输出单行结构化握手信号 `VDES_BACKEND_READY:{"port": <int>}`（`flush=True`），随后由 Electron 主进程轮询 `/api/health` 确认服务可用。
+- **多进程冻结安全与进程清理 SLA**：
+  - 入口顶层必须第一时间调用 `multiprocessing.freeze_support()`，确保冻结二进制内多进程 Sweep（`ProcessPoolExecutor`）在 Windows 与 macOS `spawn` 模式下正常运行，不发生无限递归派生；
+  - 支持 `--watch-stdin` 父进程存活监听（检测到 `stdin` EOF/关闭立即触发优雅停机）；
+  - 桌面壳退出或收到终止信号后，后端主进程及其所有工作子进程必须在 **5 秒内完全退出**、无孤儿残留进程。

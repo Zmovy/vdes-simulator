@@ -1,0 +1,57 @@
+appId: com.vdes.ais.simulator
+productName: VDES-AIS-Simulator
+copyright: Copyright © 2026 VDES & AIS Simulation Platform
+artifactName: "VDES-AIS-Simulator-${version}-${os}-${arch}.${ext}"
+
+directories:
+  output: ../release
+  buildResources: ../packaging/icons
+
+files:
+  - src/**/*
+  - package.json
+
+extraResources:
+  - from: ../packaging/dist/vdes_backend
+    to: backend/vdes_backend
+    filter:
+      - "**/*"
+
+mac:
+  category: public.app-category.developer-tools
+  icon: ../packaging/icons/icon.icns
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  identity: null
+  target:
+    - target: dmg
+    - target: zip
+
+dmg:
+  title: "VDES & AIS Simulator"
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+win:
+  icon: ../packaging/icons/icon.ico
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: "VDES & AIS Simulator"

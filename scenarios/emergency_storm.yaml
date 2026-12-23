@@ -1,16 +1,16 @@
 id: emergency_storm
 name: "突发应急/高并发接入风暴"
-description: "40 NM 海域应急事件，岸站 + 600 km LEO 卫星双覆盖，全部船只在 20 s 突发窗口内并发触发应急短消息与资源请求，测试 RAC 雪崩碰撞、ASM 3x 静默期、VDE-TER 空闲 LC 借用与 VDE-SAT MAC 动态扩窗。"
+description: "近海搜救应急事件，岸站 + 600 km LEO 卫星（中仰角有效过境段）双覆盖，船队在 20 s 应急风暴窗口内高并发触发四栈短消息与适量长报文，全面检验 RAC 碰撞、ASM 静默期、跨系统抢占、VDE-TER 空闲 LC 借用与 VDE-SAT 动态扩窗。"
 mode: coupled
 duration_frames: 2
 seed: 911
 topology:
-  num_vessels: 200
+  num_vessels: 120
   center_lat_deg: 22.30
   center_lon_deg: 114.20
-  area_radius_nm: 20.0
+  area_radius_nm: 18.0
   min_distance_nm: 1.0
-  max_distance_nm: 20.0
+  max_distance_nm: 18.0
   class_a_ratio: 0.65
   class_b_so_ratio: 0.25
   class_b_cs_ratio: 0.10
@@ -30,20 +30,21 @@ topology:
   leo_satellites:
     - node_id: 20000
       sat_id: 2
-      subsatellite_lat_deg: 21.0
-      subsatellite_lon_deg: 114.20
+      subsatellite_lat_deg: 16.5
+      subsatellite_lon_deg: 111.5
       altitude_km: 600.0
       inclination_deg: 97.8
       ground_track_bearing_deg: 10.0
       orbital_speed_kms: 7.56
       half_duplex: true
-      tx_power_dbw: -10.2
+      tx_power_dbw: -7.8
       min_elevation_deg: 5.0
 phy:
   per_model: sigmoid
   propagation_model: maritime_two_ray
   ship_noise_mode: ship_emi
   shadowing_std_db: 0.0
+  sat_external_i0_dbw_hz: -200.0
   colocated_half_duplex: true
   enforce_tbb_spectrum_sharing: true
 ais:
@@ -58,6 +59,7 @@ asm:
   use_fec: true
   default_link_id: 5
   tx_power_w: 12.5
+  enable_satellite_uplink: false
 vde_ter:
   enabled: true
   bandwidth_khz: 100
@@ -74,18 +76,18 @@ vde_sat:
   half_duplex: true
   enable_variable_short_messages: true
   additional_rac_link_ids: [21, 22, 23, 24]
-  rac_15min_access_limit: 3
+  rac_15min_access_limit: 4
   enforce_pfd_mask: true
   acm_policy: sat_threshold_hysteresis
   scheduler: priority_weighted
   rac_backoff_policy: sat_load_adaptive_mac_si
 traffic:
   generator: burst_storm
-  ais_ratdma_rate_per_vessel_per_min: 0.5
-  asm_short_rate_per_vessel_per_min: 1.5
+  ais_ratdma_rate_per_vessel_per_min: 0.4
+  asm_short_rate_per_vessel_per_min: 1.2
   asm_payload_bits: 256
-  asm_addressed_ratio: 0.6
-  vde_ter_short_rate_per_vessel_per_min: 2.0
+  asm_addressed_ratio: 0.5
+  vde_ter_short_rate_per_vessel_per_min: 1.5
   vde_ter_short_payload_bytes: 120
   vde_ter_short_ack_ratio: 0.8
   vde_ter_long_rate_per_vessel_per_min: 0.2
@@ -93,16 +95,17 @@ traffic:
   vde_ter_s2s_ratio: 0.2
   vde_sat_ul_short_rate_per_vessel_per_min: 0.8
   vde_sat_ul_short_payload_bytes: 40
+  vde_sat_ul_short_payload_tiers: [40, 200, 450, 750]
   vde_sat_ul_short_ack_ratio: 0.8
-  vde_sat_ul_long_rate_per_vessel_per_min: 0.05
+  vde_sat_ul_long_rate_per_vessel_per_min: 0.15
   vde_sat_ul_long_payload_bytes: 2048
-  vde_sat_dl_long_rate_per_min: 0.5
-  vde_sat_dl_long_payload_bytes: 4096
+  vde_sat_dl_long_rate_per_min: 1.2
+  vde_sat_dl_long_payload_bytes: 6144
   storm_start_slot: 180
   storm_end_slot: 930
   storm_msgs_per_vessel: 2
 sla:
-  min_pdr: 0.90
-  max_avg_latency_s: 8.0
-  max_p95_latency_s: 15.0
+  min_pdr: 0.80
+  max_avg_latency_s: 10.0
+  max_p95_latency_s: 25.0
   max_ais_channel_load: 0.50

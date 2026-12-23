@@ -11,8 +11,10 @@ vdes-sim/
 ├── AGENTS.md                   # AI 协作宪章与 TDD 铁律
 ├── SPEC.md                     # 标准协议规格书与理论公式
 ├── DESIGN.md                   # 软件架构设计文档（本文件）
-├── IMPLEMENT.md                # Phase 0–7 分阶段实施手册
+├── IMPLEMENT.md                # Phase 0–8 分阶段实施手册
 ├── PROCESS.md                  # 项目进度与交接账本
+├── .github/workflows/
+│   └── build-desktop.yml       # macOS & Windows 双端矩阵自动化打包与冒烟验证 CI
 ├── docs/
 │   └── standards/              # ITU-R M.2092-2 & M.1371-6 PDF 原件（只读事实基准）
 ├── scenarios/                  # 4 大内置 YAML 预设场景 + Schema 示例
@@ -22,8 +24,10 @@ vdes-sim/
 │   └── emergency_storm.yaml
 ├── backend/                    # Python 3.11+ (uv + Python 3.12) 仿真与 API 后端
 │   ├── pyproject.toml
+│   ├── launcher.py             # PyInstaller 冻结启动入口（顶层 freeze_support）
 │   ├── src/vdes_sim/
-│   │   ├── core/               # 时基、拓扑、运动学、随机种子、指标采集、事件总线
+│   │   ├── launcher.py         # 动态端口绑定、stdout 就绪信号与 stdin EOF 守卫
+│   │   ├── core/               # 时基、路径隔离(paths.py)、拓扑、运动学、随机种子、指标采集
 │   │   ├── phy/                # WGS-84/LEO 几何、传播损耗、天线/PFD、SINR/PER/捕获
 │   │   ├── analytics/          # 各子系统理论容量解析上限计算器
 │   │   ├── protocols/
@@ -35,18 +39,35 @@ vdes-sim/
 │   │   ├── plugins/            # Python ABC 抽象基类（调度器/ACM/RAC退避/流量/传播）
 │   │   ├── scenarios/          # YAML/JSON 场景配置 Schema (Pydantic v2) 与加载器
 │   │   ├── sweep/              # 多进程扫参引擎、蒙特卡洛聚合、SLA 容量拐点定位
-│   │   └── api/                # FastAPI 路由、WebSocket 进度流、数据/报告导出
-│   └── tests/                  # pytest 单元、协议合规、集成与性能测试
-└── frontend/                   # React + TypeScript + Vite + Tailwind CSS + ECharts
-    ├── package.json
-    ├── vite.config.ts
-    ├── tsconfig.json
-    └── src/
-        ├── api/                # REST & WebSocket 客户端与 TypeScript 契约类型
-        ├── stores/             # Zustand / React 状态管理（场景配置、运行任务、结果缓存）
-        ├── components/         # 工程深色仪表盘 UI、参数表单、YAML 编辑器、导出器
-        ├── charts/             # ECharts 双轨容量曲线、时延 CDF、2250 时隙热力/瀑布图
-        └── pages/              # 主工作台布局（场景配置 / 扫参分析 / 时隙瀑布 / 报告）
+│   │   └── api/                # FastAPI 路由、WebSocket 进度流、SPA 托管、数据/报告导出
+│   └── tests/                  # pytest 单元、协议合规、集成、路径与启动器测试
+├── frontend/                   # React + TypeScript + Vite + Tailwind CSS + ECharts
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── tsconfig.json
+│   └── src/
+│       ├── api/                # 相对路径 REST & 动态 Host WebSocket 客户端
+│       ├── stores/             # React 状态管理（场景配置、运行任务、结果缓存）
+│       ├── components/         # 工程仪表盘 UI、参数表单、YAML 编辑器、导出器
+│       ├── charts/             # ECharts 双轨容量曲线、时延 CDF、2250 时隙瀑布图
+│       └── pages/              # 主工作台布局
+├── packaging/
+│   ├── pyinstaller/
+│   │   └── vdes_backend.spec   # PyInstaller onedir 规格文件（含 hiddenimports 与数据目录）
+│   └── icons/                  # 自动生成的矢量 SVG / PNG / .icns / .ico 应用图标资源
+├── desktop/                    # 轻量化 Electron 桌面壳工程 + electron-builder.yml
+│   ├── package.json
+│   ├── electron-builder.yml
+│   └── src/
+│       ├── main.mjs            # Electron 主进程：Sidecar 托管、就绪握手、菜单、下载与进程树清理
+│       ├── preload.cjs         # 安全上下文桥接脚本
+│       └── splash.html         # 启动加载等待页
+├── scripts/                    # 跨平台一键构建、图标生成与真实冻结产物冒烟测试脚本
+│   ├── generate_icons.py
+│   ├── smoke_test_bundle.py
+│   ├── build_mac.sh
+│   └── build_win.ps1
+└── release/                    # 本地打包最终交付产物目录（.gitignore 忽略）
 ```
 
 ---
@@ -153,8 +174,11 @@ class ProtocolEngine(ABC):
 | 方法与路径 | 用途 | 核心请求/响应字段 |
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | 健康检查与版本信息 | `{status: "ok", version, standards: ["ITU-R M.2092-2", "ITU-R M.1371-6"]}` |
-| `GET /api/v1/scenarios` | 列出内置 4 大预设场景与插件选项 | `scenarios: list[ScenarioSummary]`, `plugins: PluginCatalog` |
-| `GET /api/v1/scenarios/{id}` | 获取指定预设场景完整配置（JSON/YAML） | `ScenarioConfig` |
+| `GET /api/v1/scenarios` | 列出内置 4 大预设（`source="builtin"`）、用户自定义场景（`source="custom"`）与插件选项 | `scenarios: list[ScenarioSummary]`, `plugins: PluginCatalog` |
+| `GET /api/v1/scenarios/{id}` | 获取指定内置预设或自定义场景完整配置（`?format=json\|yaml`） | `ScenarioConfig` 或 YAML 文本 |
+| `POST /api/v1/scenarios/custom` | 新建并持久化用户自定义场景至 `scenarios/custom/<id>.yaml`（支持 `?overwrite=true`，拒绝非法 ID/路径穿越及与内置预设重名） | 请求 `ScenarioConfig` → 返回 `201 ScenarioSummary` |
+| `PUT /api/v1/scenarios/custom/{id}` | 更新已有用户自定义场景（拒绝修改只读内置预设 `403`） | 请求 `ScenarioConfig` → 返回 `200 ScenarioSummary` |
+| `DELETE /api/v1/scenarios/custom/{id}` | 删除已有用户自定义场景（拒绝删除只读内置预设 `403`） | `{id, deleted: true}` |
 | `POST /api/v1/scenarios/validate` | 校验用户编辑或导入的 YAML/JSON 场景 | `{valid: bool, errors: list[str], normalized: ScenarioConfig}` |
 | `POST /api/v1/analytics/bounds` | 实时计算当前配置下各子系统理论解析上限 | `AnalyticalBoundsResponse`（理想吞吐、ALOHA 上限、最大用户数） |
 | `POST /api/v1/simulations/run` | 提交单次仿真任务（异步后台执行） | 请求 `ScenarioConfig` → 返回 `{job_id, status}` |
@@ -173,9 +197,11 @@ class ProtocolEngine(ABC):
 ### 7.1 布局与核心视图
 - **顶栏（Header）**：系统品牌与后端在线状态胶囊、ITU-R M.2092-2 / M.1371-6 标准基线、当前激活任务进度条与取消操作、浅色/深色主题一键切换按钮、快捷导出按钮组（CSV / JSON / Markdown）。
 - **左侧配置区（场景与参数工作台）**：
-  - 紧凑 `2×2` 预设场景一键切换卡片网格（附带 `YAML / JSON 配置` 导入校验弹窗入口）；
+  - 顶部清晰分区展示 **「内置预设场景」**（紧凑 `2×2` 只读卡片）与 **「我的自定义场景」**（持久化列表，支持新建、选择、删除），提供 `+ 新建场景`、`完整编辑器`、`另存为自定义` 与 `YAML` 快捷入口；修改任意参数时展示 `已修改 · 未保存` 状态条，支持 `保存修改`（自定义场景）或 `还原默认`；
+  - **可视化场景配置编辑器（`ScenarioEditorModal`）**：6 大标签页（基础与模式 / 海域拓扑与设施含岸站与 LEO 卫星增删改 / 子系统协议含 LAIS Msg 27 与 ASM Link ID 4 开关 / 业务流量模型含 `#37/#38` 变长多档位 / 物理层与 SLA 含星载干扰 $I_0$ / YAML·JSON 双向源码同步）；
+  - **智能联动防坑**：勾选启用原本关闭的子系统时，若到达率为 `0` 则自动填充合理默认正值业务速率（并在缺失必需基础设施时自动补入默认岸站或 600 km LEO 卫星），通过顶部轻提示条告知用户；
   - 全局唯一一处运行模式切换（`全栈耦合模式` vs `单子系统独立模式`）、核心仿真参数（船数、时长、覆盖半径、随机种子）、主操作按钮（`运行单次仿真` / `运行扫参分析`）及蒙特卡洛扫参配置首屏直达；
-  - 默认折叠的高级参数抽屉：`子系统与高级协议参数`（AIS/ASM/VDE-TER/VDE-SAT 开关、空闲 LC 借用开关、M.2092-2 `#37/#38` 变长短消息开关、中文映射的插件策略下拉选择）与 `SLA 门限与理论上限`（实时联动 `/api/v1/analytics/bounds`）。
+  - 默认折叠的高级参数抽屉：`子系统与高级协议参数` 与 `SLA 门限与理论上限`（实时联动 `/api/v1/analytics/bounds`）。
 - **主画布（实验上下文摘要条 + 4 个中文工程分析标签页）**：
   - **实验上下文摘要条**：固定展示当前场景名称、运行模式、船数/时长/种子、已启用子系统与当前视图数据来源；
   - **KPI 指标卡**：采用 `tabular-nums` 等宽数字与克制色彩语义（正常态统一中性深色，仅超 SLA 警戒线或存在跨系统抢占/自干扰时高亮警示色），附带参考红线说明；
@@ -185,8 +211,52 @@ class ProtocolEngine(ABC):
      - 端到端时延累积分布 (CDF) 图（充足右侧留白确保 `P50`/`P95` 零裁切，并与 KPI 指标口径一致）；
      - 容量效率折损归因图（横向预算堆叠条 + 6 项中文图例明细卡片，逐项列示 `kbps` 与占比 `%`）。
   2. **2250 时隙瀑布图**：
-     - ECharts Canvas 渲染单帧 2250 时隙 9 通道矩阵，纵轴中文+频点分轨，7 种柔和语义状态筛选（成功发射、同频冲突、ARQ 重传、控制信令、强制静默期、跨系统抢占、半双工自干扰），支持帧切换与单 Hexslot/单时隙缩放。
+     - ECharts Canvas 渲染单帧 2250 时隙 **10 通道**矩阵（将 LAIS 拆分为独立的 `CH 75` 与 `CH 76` 双泳道），纵轴中文+频点分轨，7 种柔和语义状态筛选（成功发射、同频冲突、ARQ 重传、控制信令、强制静默期、跨系统抢占、半双工自干扰），支持多帧切换与单 Hexslot/单时隙缩放。
   3. **子系统协议诊断**：
-     - AIS 双信道负载与意定复用/拥塞统计、ASM 静默触发与限流统计、VDE-TER ACM Link ID 柱状分布、VDE-SAT 600 km LEO 仰角与链路质量 / PFD 余量双轴曲线。
+     - AIS 双信道负载与意定复用/拥塞统计、**LAIS 长距 Msg 27（CH 75 / CH 76）独立卡片**、**ASM 卫星上行（Link ID 4）与静默/限流卡片**、VDE-TER ACM Link ID 柱状分布、**VDE-SAT 上/下行 Link ID（20–24 / 25–29 / 32–34）与消息类型分布切换图**、以及 VDE-SAT 600 km LEO 仰角与链路质量 / PFD 余量双轴曲线。
   4. **实验报告与数据导出**：
      - 在线预览自动生成的 Markdown 工程报告或切换查看原始 JSON 数据，支持一键下载 `.md` / `.csv` / `.json`。
+
+---
+
+## 8. 跨平台桌面端打包与进程生命周期架构（Phase 8）
+
+### 8.1 Electron + PyInstaller (`onedir`) Sidecar 架构
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Electron Main Process (desktop/src/main.mjs)                             │
+│  ├─ 1. 立即打开 BrowserWindow 展示本地 Splash 启动页                       │
+│  ├─ 2. 拉起 extraResources/backend/vdes_backend(--host 127.0.0.1 --port 0│
+│  │     --watch-stdin)，macOS 使用 detached 进程组，Windows 正常子进程树     │
+│  ├─ 3. 逐行解析 stdout 捕获 VDES_BACKEND_READY:{"port": <port>}           │
+│  ├─ 4. 轮询 GET http://127.0.0.1:<port>/api/health 确认 HTTP 服务就绪      │
+│  ├─ 5. 窗口导航至 http://127.0.0.1:<port>，启用原生下载保存提示与工程菜单    │
+│  └─ 6. before-quit / window-all-closed：关闭 stdin + SIGTERM，超时强杀树   │
+└──────────────────────────────────┬───────────────────────────────────────┘
+                                   │ stdin EOF / stdout READY / HTTP+WS
+┌──────────────────────────────────▼───────────────────────────────────────┐
+│ PyInstaller onedir Sidecar: vdes_backend (backend/launcher.py)           │
+│  ├─ 顶层第一时间调用 multiprocessing.freeze_support()                     │
+│  ├─ 预先绑定 127.0.0.1:0 Socket 获取 OS 分配空闲端口并交由 Uvicorn 接管     │
+│  ├─ 挂载 FastAPI：/api/health + /api/v1/* + WS + frontend/dist SPA 托管   │
+│  ├─ core/paths.py：只读资源(_internal/scenarios, frontend/dist) 与        │
+│  │  用户可写目录(Application Support / %APPDATA%) 严格分离                 │
+│  └─ 后台 stdin 守卫线程：主壳崩溃断连时触发 Uvicorn 优雅退出并回收子进程池  │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+### 8.2 路径隔离策略（`vdes_sim.core.paths`）
+- `is_frozen()`：检测 `getattr(sys, "frozen", False)` 判断是否处于 PyInstaller 冻结运行态。
+- `get_bundle_root()`：冻结态优先返回 `Path(sys._MEIPASS)`（PyInstaller 6 `onedir` 即 `_internal/`），退化返回可执行文件父目录；开发态返回仓库根目录。
+- `get_builtin_scenarios_dir()` / `get_frontend_dist_dir()`：优先读取环境变量 `VDES_SCENARIOS_DIR` / `VDES_FRONTEND_DIST_DIR`，否则从 `get_bundle_root()` 定位只读资源。
+- `get_user_data_dir()`：优先读取环境变量 `VDES_DATA_DIR`，否则按平台解析至 `~/Library/Application Support/VDES-AIS-Simulator`（macOS）或 `%APPDATA%/VDES-AIS-Simulator`（Windows），派生 `scenarios/custom/`、`exports/` 与 `logs/` 三个可写子目录。
+- `scenarios/loader.py` 委托 `core/paths.py`：`get_scenarios_dir()` 指向内置只读预设；`get_custom_scenarios_dir()` 在冻结态或显式指定 `VDES_DATA_DIR` 时落盘至用户可写目录，常规开发态保持仓库 `scenarios/custom/` 零侵入兼容。
+
+### 8.3 进程清理与防孤儿机制
+1. **正常退出**：Electron `before-quit` / `window-all-closed` 立即关闭后端子进程 `stdin` 并发送终止信号；
+2. **后台兜底**：后端 `--watch-stdin` 守护线程阻塞读取 `sys.stdin` 直到 EOF，在 Electron 进程被强制终止（SIGKILL / 任务管理器结束）时自动设置 Uvicorn `server.should_exit = True` 并通知 `JobManager` 取消运行中任务；
+3. **跨平台强杀进程树**：若后端在宽限期（3 s）内未退出，Electron 按平台执行彻底清理——Windows 调用 `taskkill /pid <pid> /T /F`，macOS/POSIX 向进程组发送 `process.kill(-pid, "SIGTERM")` / `"SIGKILL"`，杜绝残留子进程。
+
+### 8.4 双端构建与 CI 矩阵流水线
+- **本地一键构建**：`scripts/build_mac.sh`（macOS）与 `scripts/build_win.ps1`（Windows PowerShell），串联执行图标生成 → 前端 `npm run build` → PyInstaller `onedir` 编译 → `scripts/smoke_test_bundle.py` 真实冻结产物冒烟验证（含多进程 2-point Sweep 与 5 s 退出检查）→ `electron-builder` 打包输出至 `release/`。
+- **GitHub Actions 矩阵**（`.github/workflows/build-desktop.yml`）：支持 `workflow_dispatch` 与 `v*` tag 触发，在 `macos-latest` (`arm64`) 与 `windows-latest` (`x64`) 双 Runner 上并行执行全量单测、打包、冻结冒烟测试与安装包归档/Release 发布。

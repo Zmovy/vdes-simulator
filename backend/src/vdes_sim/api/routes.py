@@ -13,10 +13,15 @@ from vdes_sim.api.jobs import JobManager
 from vdes_sim.coupling.simulator import compute_bounds_for_scenario
 from vdes_sim.plugins.base import DEFAULT_PLUGIN_REGISTRY
 from vdes_sim.scenarios.loader import (
-    list_preset_scenarios,
-    load_preset_scenario,
+    BuiltinScenarioProtectedError,
+    ScenarioAlreadyExistsError,
+    delete_custom_scenario,
+    list_all_scenarios,
+    load_scenario_by_id,
     parse_and_validate_scenario,
+    save_custom_scenario,
     scenario_to_yaml,
+    update_custom_scenario,
 )
 from vdes_sim.scenarios.schema import (
     ScenarioConfig,
@@ -54,11 +59,54 @@ def _get_job_manager(request: Request) -> JobManager:
 
 @router.get("/scenarios", response_model=ScenarioListResponse)
 def get_scenarios() -> ScenarioListResponse:
-    """List built-in preset scenarios and registered algorithm plugins."""
+    """List built-in preset scenarios, user custom scenarios, and registered algorithm plugins."""
     return ScenarioListResponse(
-        scenarios=list_preset_scenarios(),
+        scenarios=list_all_scenarios(),
         plugins=DEFAULT_PLUGIN_REGISTRY.list_plugins(),
     )
+
+
+@router.post("/scenarios/custom", response_model=ScenarioSummary, status_code=201)
+def create_custom_scenario_route(
+    config: ScenarioConfig,
+    overwrite: bool = Query(default=False),
+) -> ScenarioSummary:
+    """Create and persist a validated user custom scenario in scenarios/custom/<id>.yaml."""
+    try:
+        return save_custom_scenario(config, overwrite=overwrite)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except BuiltinScenarioProtectedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ScenarioAlreadyExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.put("/scenarios/custom/{scenario_id}", response_model=ScenarioSummary)
+def update_custom_scenario_route(scenario_id: str, config: ScenarioConfig) -> ScenarioSummary:
+    """Update an existing persisted user custom scenario."""
+    try:
+        return update_custom_scenario(scenario_id, config)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except BuiltinScenarioProtectedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/scenarios/custom/{scenario_id}")
+def delete_custom_scenario_route(scenario_id: str) -> dict[str, Any]:
+    """Delete a persisted user custom scenario (built-in presets are protected)."""
+    try:
+        delete_custom_scenario(scenario_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except BuiltinScenarioProtectedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"id": scenario_id, "deleted": True}
 
 
 @router.get("/scenarios/{scenario_id}")
@@ -66,10 +114,10 @@ def get_scenario_detail(
     scenario_id: str,
     format: Literal["json", "yaml"] = Query(default="json"),
 ) -> Any:
-    """Fetch full configuration for a built-in preset scenario in JSON or YAML."""
+    """Fetch full configuration for a built-in preset or custom scenario in JSON or YAML."""
     try:
-        cfg = load_preset_scenario(scenario_id)
-    except FileNotFoundError as exc:
+        cfg = load_scenario_by_id(scenario_id)
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     if format == "yaml":

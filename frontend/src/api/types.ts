@@ -4,6 +4,7 @@
  */
 
 export type SimulationMode = "standalone" | "coupled";
+export type ScenarioSource = "builtin" | "custom";
 export type SubsystemType = "ais" | "asm" | "vde_ter" | "vde_sat";
 export type PerModelType = "step" | "sigmoid";
 export type ShipNoiseMode = "ship_emi" | "clean";
@@ -78,6 +79,7 @@ export interface PhyConfig {
   propagation_model: string;
   ship_noise_mode: ShipNoiseMode;
   shadowing_std_db: number;
+  sat_external_i0_dbw_hz?: number | null;
   colocated_half_duplex: boolean;
   enforce_tbb_spectrum_sharing: boolean;
 }
@@ -96,6 +98,8 @@ export interface AsmConfig {
   use_fec: boolean;
   default_link_id: number;
   tx_power_w: number;
+  enable_satellite_uplink?: boolean;
+  satellite_uplink_ratio?: number;
 }
 
 export interface VdeTerConfig {
@@ -141,6 +145,7 @@ export interface TrafficConfig {
   vde_ter_s2s_ratio: number;
   vde_sat_ul_short_rate_per_vessel_per_min: number;
   vde_sat_ul_short_payload_bytes: number;
+  vde_sat_ul_short_payload_tiers?: number[];
   vde_sat_ul_short_ack_ratio: number;
   vde_sat_ul_long_rate_per_vessel_per_min: number;
   vde_sat_ul_long_payload_bytes: number;
@@ -185,6 +190,8 @@ export interface ScenarioSummary {
   num_vessels: number;
   duration_frames: number;
   active_subsystems: SubsystemType[];
+  source?: ScenarioSource;
+  updated_at?: number | null;
 }
 
 export interface PluginCatalog {
@@ -362,10 +369,17 @@ export interface ProtocolDiagnostics {
   ais_msg27_tx_count: number;
   ais_msg27_rx_decoded?: number;
   ais_msg27_goodput_kbps?: number;
+  ais_msg27_ch75_tx_count?: number;
+  ais_msg27_ch76_tx_count?: number;
+  ais_msg27_ch75_decoded?: number;
+  ais_msg27_ch76_decoded?: number;
   asm_load_ch1: number;
   asm_load_ch2: number;
   asm_quiet_time_triggers: number;
   asm_rate_limit_blocks: number;
+  asm_sat_link4_tx_count?: number;
+  asm_sat_link4_rx_decoded?: number;
+  asm_goodput_scope?: string;
   vde_ter_acm_link_changes: number;
   vde_ter_borrowed_lc_rac_tx: number;
   vde_ter_short_92_pdr: number;
@@ -377,7 +391,13 @@ export interface ProtocolDiagnostics {
   vde_sat_rac_rate_limited: number;
   vde_sat_ul_var_short_tx: number;
   vde_sat_ul_sessions_completed: number;
+  vde_sat_ul_sessions_failed?: number;
   vde_sat_dl_sessions_completed: number;
+  vde_sat_acm_link_changes?: number;
+  vde_sat_ul_link_id_counts?: Record<string, number>;
+  vde_sat_dl_link_id_counts?: Record<string, number>;
+  vde_sat_ul_msg_type_counts?: Record<string, number>;
+  vde_sat_dl_msg_type_counts?: Record<string, number>;
   vde_sat_elevation_samples: SatElevationSample[];
 }
 

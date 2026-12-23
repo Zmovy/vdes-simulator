@@ -46,6 +46,7 @@ from vdes_sim.phy.medium import evaluate_ais_reception
 from vdes_sim.plugins.base import ProtocolEngine
 from vdes_sim.protocols.ais.access import (
     MSG27_DATA_BITS,
+    MSG27_INTERVAL_SLOTS,
     AisAccessScheme,
     CstdmaController,
     FatdmaReservation,
@@ -181,11 +182,15 @@ class AisProtocolEngine(ProtocolEngine):
                     is_class_b_so=(v.vessel_class == VesselClass.CLASS_B_SO),
                 )
                 if self.config.enable_msg27:
-                    mssa_start = int(child_rng.integers(0, SLOTS_PER_FRAME))
+                    # Uniform phase across the full 3-min Msg 27 cycle [0, 6750) and random CH75/CH76
+                    # (ITU-R M.1371-6 § A3-2.3.4: 3-min interval alternating CH75/CH76 -> 6 min/channel)
+                    mssa_start = int(child_rng.integers(0, MSG27_INTERVAL_SLOTS))
+                    init_ch = ChannelId.CH75 if float(child_rng.random()) < 0.5 else ChannelId.CH76
                     mssa = MssaMsg27Controller(
                         v.node_id,
                         v.vessel_class,
                         start_global_slot=mssa_start,
+                        initial_channel=init_ch,
                         rng=np.random.default_rng(int(self.rng.integers(0, 2**31 - 1))),
                     )
             else:

@@ -1,6 +1,6 @@
-# IMPLEMENT.md — VDES & AIS 仿真平台分阶段实施手册（Phase 0 – Phase 7）
+# IMPLEMENT.md — VDES & AIS 仿真平台分阶段实施手册（Phase 0 – Phase 8）
 
-> 本手册将整个平台划分为 **8 个原子阶段（Phase 0 – Phase 7）**。每次开发会话仅允许执行单个 Phase，严格遵守 **Red → Green → Refactor** 的 TDD 铁律，完成所有验收命令并更新 `PROCESS.md` 后执行原子 `git commit`。
+> 本手册将整个平台划分为 **9 个原子阶段（Phase 0 – Phase 8）**。每次开发会话仅允许执行单个 Phase，严格遵守 **Red → Green → Refactor** 的 TDD 铁律，完成所有验收命令并更新 `PROCESS.md` 后执行原子 `git commit`。
 
 ---
 
@@ -200,3 +200,41 @@
 - `npm --prefix frontend test`
 - `npm --prefix frontend run build`
 - `uv run --directory backend pytest -v`
+
+---
+
+## Phase 8：前后端一体化打包与双端发布（macOS & Windows）
+
+### 目标
+在不破坏原有前后端分离开发模式的前提下，实现基于 **Electron 桌面壳 + PyInstaller (`onedir`) 后端 Sidecar + FastAPI 单源静态 SPA 托管** 的跨平台桌面端一体化打包方案，支持 macOS (`.dmg` / `.zip`) 与 Windows (`.exe` 安装包 + 便携 `.zip`) 双端本地构建与 GitHub Actions 自动化矩阵发布。
+
+### 文件清单
+- **后端路径隔离、SPA 托管与打包启动器**：
+  - `backend/src/vdes_sim/core/paths.py`（开发态 / `sys._MEIPASS` 冻结态只读资源目录与平台标准用户可写数据目录解析）
+  - `backend/src/vdes_sim/scenarios/loader.py`（接入 `core/paths.py` 实现内置预设与可写自定义场景隔离）
+  - `backend/src/vdes_sim/api/app.py`（补齐 `/api/health` 别名、静态 `frontend/dist` 挂载与非 `/api|/ws|/docs` SPA Fallback）
+  - `backend/src/vdes_sim/launcher.py` & `backend/launcher.py`（顶层 `multiprocessing.freeze_support()`、`--port 0` 动态端口绑定、`VDES_BACKEND_READY` 单行 stdout 握手信号、`--watch-stdin` 孤儿防护）
+  - `backend/pyproject.toml`（补充 `packaging` 依赖组包含 `pyinstaller`）
+- **前端相对路径与动态 WebSocket 适配**：
+  - `frontend/src/api/ws.ts` & `frontend/src/api/ws.test.ts`（彻底移除硬编码 `8000` 端口，动态适配 `window.location.host` 与 `ws://` / `wss://`）
+- **PyInstaller 规格与图标生成**：
+  - `packaging/pyinstaller/vdes_backend.spec`（`onedir` 模式、显式 `hiddenimports`、打入 `scenarios/` 与 `frontend/dist/`）
+  - `scripts/generate_icons.py` & `packaging/icons/`（自动生成雷达/卫星风格 SVG、PNG、`.icns`、`.ico` 图标）
+- **Electron 桌面壳与打包配置**：
+  - `desktop/package.json`、`desktop/electron-builder.yml`
+  - `desktop/src/{main.mjs,preload.cjs,splash.html}`（Sidecar 启动/就绪握手/健康轮询、Splash 加载页、菜单栏含 DevTools/重启后端/打开日志与数据目录、原生保存下载提示、跨平台进程树彻底清理）
+- **自动化脚本、冻结冒烟测试与双端 CI**：
+  - `scripts/smoke_test_bundle.py`（启动真实冻结二进制、解析 `VDES_BACKEND_READY`、校验 `/` + `/api/health` + `/api/v1/scenarios`、运行真实多进程 2-point Sweep、校验 5 s 内干净退出无残留进程）
+  - `scripts/build_mac.sh`、`scripts/build_win.ps1`
+  - `.github/workflows/build-desktop.yml`
+
+### TDD 测试用例清单
+- `backend/tests/test_paths.py`：验证开发模式、`sys._MEIPASS` 模拟冻结模式、macOS/Windows 平台可写数据目录解析、环境变量覆写及自定义场景路径隔离。
+- `backend/tests/test_launcher.py`：验证动态空闲端口（`--port 0`）绑定、`VDES_BACKEND_READY` 就绪信号、`/api/health` 与 `/api/v1/health`、静态资源与 SPA 路由回退（`/sweep` 返回 `index.html`，`/api/nonexistent` 仍返回 `404` JSON 而非 HTML），以及 `--watch-stdin` EOF 自动退出。
+- `frontend/src/api/ws.test.ts`：验证动态 `http:`/`https:` 与任意动态端口下的 WebSocket URL 构建，无硬编码 `localhost:8000`。
+- `scripts/smoke_test_bundle.py`：对真实 PyInstaller 编译出的 `vdes_backend` 冻结产物执行端到端冒烟验证（含多进程 2-point Sweep 与 5 秒进程树退出断言）。
+
+### 验收命令
+- `uv run --directory backend pytest -v`
+- `npm --prefix frontend test && npm --prefix frontend run build`
+- `bash scripts/build_mac.sh`（macOS 本地全链路实测构建 + 冒烟测试 + `release/` 产出验证）

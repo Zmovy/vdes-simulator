@@ -236,7 +236,7 @@ describe("ScenarioPanel 中文配置面板", () => {
       />
     );
 
-    expect(screen.getByText("预设仿真场景")).toBeInTheDocument();
+    expect(screen.getByText("内置预设场景")).toBeInTheDocument();
     expect(screen.queryByText(/SPEC §/i)).not.toBeInTheDocument();
     expect(screen.getByText("繁忙港口/海峡近岸高密区")).toBeInTheDocument();
     expect(screen.getByText("近海/离岸过渡区")).toBeInTheDocument();

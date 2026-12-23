@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+CUSTOM_SCENARIO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def validate_custom_scenario_id(scenario_id: str) -> str:
+    """Validate a custom scenario ID against strict alphanumeric/underscore/hyphen rules."""
+    if not CUSTOM_SCENARIO_ID_RE.match(scenario_id):
+        raise ValueError(
+            "Invalid scenario id: must start with alphanumeric and contain only [A-Za-z0-9_-] (max 64 chars)"
+        )
+    return scenario_id
 
 from vdes_sim.core.constants import (
     LEO_DEFAULT_ALTITUDE_KM,
@@ -89,6 +101,7 @@ class PhyConfig(BaseModel):
     propagation_model: str = "maritime_two_ray"
     ship_noise_mode: Literal["ship_emi", "clean"] = "ship_emi"
     shadowing_std_db: float = Field(default=0.0, ge=0.0, le=20.0)
+    sat_external_i0_dbw_hz: float | None = Field(default=None, ge=-230.0, le=-140.0)
     colocated_half_duplex: bool = True  # M.2092-2 § A4-4.19.1
     enforce_tbb_spectrum_sharing: bool = True  # M.2092-2 Annex 6 § A6-4
 
@@ -111,6 +124,8 @@ class AsmConfig(BaseModel):
     use_fec: bool = True
     default_link_id: int = Field(default=7, ge=1, le=7)
     tx_power_w: float = Field(default=12.5, gt=0.0)
+    enable_satellite_uplink: bool = False  # M.2092-2 Table 7 Link ID 4 (8 ms guard)
+    satellite_uplink_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
 class VdeTerConfig(BaseModel):
@@ -161,7 +176,8 @@ class TrafficConfig(BaseModel):
     vde_ter_long_payload_bytes: int = Field(default=3072, ge=64, le=500000)
     vde_ter_s2s_ratio: float = Field(default=0.25, ge=0.0, le=1.0)
     vde_sat_ul_short_rate_per_vessel_per_min: float = Field(default=0.4, ge=0.0)
-    vde_sat_ul_short_payload_bytes: int = Field(default=5, ge=1, le=900)
+    vde_sat_ul_short_payload_bytes: int = Field(default=5, ge=1, le=932)
+    vde_sat_ul_short_payload_tiers: list[int] = Field(default_factory=list)
     vde_sat_ul_short_ack_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
     vde_sat_ul_long_rate_per_vessel_per_min: float = Field(default=0.05, ge=0.0)
     vde_sat_ul_long_payload_bytes: int = Field(default=2048, ge=64, le=500000)
@@ -170,6 +186,16 @@ class TrafficConfig(BaseModel):
     storm_start_slot: int = Field(default=200, ge=0)
     storm_end_slot: int = Field(default=950, ge=1)
     storm_msgs_per_vessel: int = Field(default=2, ge=1, le=20)
+
+    @field_validator("vde_sat_ul_short_payload_tiers")
+    @classmethod
+    def _validate_sat_short_tiers(cls, v: list[int]) -> list[int]:
+        for size in v:
+            if not (1 <= size <= 932):
+                raise ValueError(
+                    f"vde_sat_ul_short_payload_tiers entries must be in [1, 932] bytes, got {size}"
+                )
+        return v
 
     @model_validator(mode="after")
     def _validate_storm_window(self) -> TrafficConfig:
@@ -250,6 +276,8 @@ class ScenarioSummary(BaseModel):
     num_vessels: int
     duration_frames: int
     active_subsystems: list[SubsystemType]
+    source: Literal["builtin", "custom"] = "builtin"
+    updated_at: float | None = None
 
 
 class ScenarioValidationResult(BaseModel):

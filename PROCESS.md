@@ -4,7 +4,7 @@
 
 ---
 
-## 1. 阶段总览（Phase 0 – Phase 7）
+## 1. 阶段总览（Phase 0 – Phase 8）
 
 | Phase | 阶段名称 | 状态 | 后端测试 | 前端测试 | 关键产出 | Git Commit |
 | :---: | :--- | :---: | :---: | :---: | :--- | :--- |
@@ -18,7 +18,9 @@
 | **Phase 7** | React + ECharts 交互式可视化工作台 | `Completed` | `82 passed` (6.81s) | `12 passed` + `build OK` | `frontend/src/{api,stores,components,charts,pages}` | `caf8c36` |
 | **Phase 7.1** | 工作台 UI/UX 全面重构与全站中文化 | `Completed` | `82 passed` | `13 passed` + `build OK` | 浅/深双主题、全站中文工程术语、信息架构重构、4 页图表精修与实机验收 | `03a9dec` |
 | **Phase 7.2** | 2250 时隙瀑布图裁剪、亚像素可见性与多帧遥测修复 | `Completed` | `84 passed` | `14 passed` + `build OK` | 后端逐帧独立配额多帧采集、`custom` 左对齐与 `clipRectByRect` 裁剪、最小可见宽度与 z 层级、多帧 UTC 切换器 | `2488f07` |
-| **Phase 7.3** | 大规模远洋场景 AIS 吞吐口径统一与 2250 时隙瀑布图按槽聚合修复 | `Completed` | `86 passed` | `15 passed` + `build OK` | 统一 AIS 单碰撞域吞吐口径（星载单接收机 / 地面单小区）与 CH 75/76 单列统计、补全广域空间复用指标、修复 VDE-SAT 上行重计、瀑布图无损按 `(frame, lane, slot, num_slots)` 聚合与前端 Tooltip/副标题适配 | `fix(sim)` (本次提交) |
+| **Phase 7.3** | 大规模远洋场景 AIS 吞吐口径统一与 2250 时隙瀑布图按槽聚合修复 | `Completed` | `86 passed` | `15 passed` + `build OK` | 统一 AIS 单碰撞域吞吐口径（星载单接收机 / 地面单小区）与 CH 75/76 单列统计、补全广域空间复用指标、修复 VDE-SAT 上行重计、瀑布图无损按 `(frame, lane, slot, num_slots)` 聚合与前端 Tooltip/副标题适配 | `49c8ed0` |
+| **Phase 7.4** | 协议与仿真器隐藏缺陷修复、四大预设调优与自定义场景持久化重构 | `Completed` | `97 passed` | `19 passed` + `build OK` | VDE-SAT ASC 预算排程防饿死与 UL 3 子帧超时回收、RAC 限流计数去重、`#37/#38` 多档位 + 星载 $I_0$ 透传、LAIS CH75/76 跨 3 帧均衡与独立分轨、ASM Link ID 4 星载上行、风暴长短差异化与广播范围过滤、VDE-TER 动态 SI 与 CQI 初始选阶/S2S 邻船选端、四大预设全面调优、自定义场景 `scenarios/custom/` CRUD API + 6 模块可视化编辑器与智能联动 + VDE-SAT 诊断分布图 | 合并至 Phase 8 |
+| **Phase 8** | 前后端一体化打包与双端发布（macOS & Windows） | `Completed` | `104 passed` (35.99s) | `22 passed` + `build OK` | `core/paths.py`、`launcher.py`、FastAPI SPA 托管与 `/api/health`、动态 WS URL、PyInstaller `onedir` spec、`desktop/` Electron 壳、图标生成、冻结产物冒烟测试、`build_mac.sh`/`build_win.ps1`、GitHub Actions 双端矩阵 CI，本机实测产出 macOS `.dmg` (151 MB) & `.zip` (146 MB) | 本次提交 |
 
 ---
 
@@ -264,9 +266,78 @@
   - 严格 TDD 新增后端高密远洋（600 船 450 NM 耦合与纯地面）与前端聚合 Tooltip/副标题用例；`uv run --directory backend pytest -v` → **86 passed**，`npm --prefix frontend test` → **15 passed**，`npm --prefix frontend run build` → **成功**；
   - 实机浏览器在 `open_ocean_sat` 切换为 **1500 艘船 / 3 分钟 / 450 NM / 全栈耦合** 运行完整仿真（耗时 ~22 s）：AIS 实测 `2.42 / 12.6 kbps`（利用率 `19.2%`，广域空间复用总吞吐单列 `33.31 kbps / 13.8×`，Msg 27 单列 `0.43 kbps`），VDE-SAT `2.85 / 76.5 kbps`，效率折损归因 6 项非负且精确守恒 `89.09 kbps`；瀑布图第 0/1/2 帧分别展示 `4,918 / 13,718`、`4,205 / 13,389`、`4,125 / 13,216` 个聚合单元/原始事件，从 `0` 至 `2249` 全帧连续覆盖，VDE-SAT 3 个子帧清晰完整，悬停高密槽位准确展示并发发射与冲突计数。
 
+### 9.4 Phase 8 专项优化升级记录（协议缺陷修复、预设调优与自定义场景持久化重构）
+
+- **目标一（协议与仿真器核心缺陷修复 + 四大预设调优 + 诊断增强）**：
+  1. **VDE-SAT 上行死锁与统计修复**（`protocols/vde_sat/engine.py`、`rac.py`）：
+     - 重构 `_plan_subframe_at_asc` 为 6 突发预算感知排程：固定预留 `#10` MAC、优先保障 `#12` 资源分配、为待发 `#34` 保底 1 个 ASC 突发且仅在获得突发位时弹出队列、`#13` 采用轮转游标避免饥饿；
+     - 为 `_sat_active_ul_rx` 增加 `max_ul_idle_subframes = 3` 连续无上行突发超时释放机制，防止空会话永久占满 DC；
+     - 在 `SatRacAccessRequest` 增加 `rate_limited_counted` 标记并跳过配额耗尽时的逐时隙冗余轮询，彻底消除 `rate_limited_count` 虚高数十万次的问题；
+     - `TrafficConfig` 新增 `vde_sat_ul_short_payload_tiers`（支持同时触发 Link ID 21–24 变长短消息），`PhyConfig` 新增 `sat_external_i0_dbw_hz` 并完整透传至上行链路预算与星载接收机噪底。
+  2. **LAIS（CH 75/76，Msg 27）相位与双信道展示修复**（`protocols/ais/engine.py`、`access.py`、`coupling/simulator.py`、`SlotWaterfallChart.tsx`）：
+     - 首次发射槽位改为在完整 3 分钟周期 `[0, 6750)` 均匀随机初始化、初始信道在 `CH75/CH76` 间等概率随机；
+     - 瀑布图将 `ch75_76` 拆分为 `ch75` 与 `ch76` 两条独立泳道，诊断页新增独立 `LAIS 长距 Msg 27（CH 75 / CH 76）` 卡片。
+  3. **ASM Link ID 4 卫星上行与星载接收**（`scenarios/schema.py`、`protocols/asm/engine.py`、`coupling/simulator.py`）：
+     - `AsmConfig` 新增 `enable_satellite_uplink` 与 `satellite_uplink_ratio`；修复 `asm/engine.py::on_rx_burst` 星载 RX 不计 `rx_decoded` 的隐藏缺陷；补全 `simulator.py` 星载 ASM1/2 接收解调与单星载接收机碰撞域吞吐统计。
+  4. **风暴流量发生器合理化与自查隐藏缺陷修复**（`coupling/simulator.py`、`protocols/vde_ter/engine.py`）：
+     - `BurstStormTrafficGenerator` 区分高并发应急短消息风暴与按到达率缩放的适量长报文请求；
+     - 修复 ASM / VDE-TER 广播与旁听接收范围过滤（仅对 `-118 dBm` 以上物理可检测接收机计入广播 `rx_attempts`，单播寻址仍无条件评估），同步校准 AIS 覆盖边缘过滤至 `AIS_SENSITIVITY_DBM - 3 dB`；
+     - 激活 `VdeTerProtocolEngine` 中原本未调用的 `rac_backoff_policy` 动态 SI 调节、基于 `#90` CQI 的初始 Link ID 选阶及 S2S 邻船（≤18 NM）选端逻辑。
+  5. **四大内置预设场景全面调优**（`scenarios/*.yaml`）：
+     - `port_dense.yaml`（80 艘 / 2 min）：综合 PDR `93.5%`、P95 `5.67 s` 全面达标，`ter_brw = 70`，向上扫参清晰展现 AIS 50% 红线与拥塞拐点；
+     - `coastal_transition.yaml`（60 艘 / 2 min，关闭 Msg 27）：`vde_ter_link_id_counts` 同时覆盖 `17/18/19` 且 `ter_acm = 3`、`s2s = 3 中继 / 6 直连`、综合 PDR ≥ 85%；
+     - `open_ocean_sat.yaml`（120 艘 / 3 min）：全栈远洋生态（AIS + LAIS `CH75 58/59` & `CH76 58/59` + ASM Link ID 4 星载 `116/121` + VDE-SAT UL `20–24` & DL `26/32` + PFD 钳位 >3000 次 + 上下行长会话稳定交付）；
+     - `emergency_storm.yaml`（120 艘 / 2 min）：卫星轨道路经中仰角有效过境段，四栈均活跃且上下行长会话均正常完成无死锁。
+  6. **前端诊断视图补充**（`DiagnosticsCharts.tsx`）：新增 `VDE-SAT 上/下行 Link ID 与消息类型分布` 切换柱状图及 LAIS/ASM 卫星上行独立诊断卡。
+- **目标二（自定义场景完整持久化与可视化编辑工作流）**：
+  - **后端 CRUD 与安全防护**（`scenarios/loader.py`、`api/routes.py`、`.gitignore`）：区分内置只读预设（`source="builtin"`）与持久化于 `scenarios/custom/<id>.yaml` 的自定义场景（`source="custom"`），新增 `POST/PUT/DELETE /api/v1/scenarios/custom` 端点，严格正校验 ID 防路径穿越与内置只读保护（`403`/`409`/`422`）。
+  - **前端可视化编辑器与智能联动**（`ScenarioPanel.tsx`、`ScenarioEditorModal.tsx`、`workbenchStore.ts`、`WorkbenchPage.tsx`）：左侧栏分区展示内置预设与我的自定义场景、提供未保存修改提示与还原/保存/另存为/删除操作、内置 6 模块完整可视化配置编辑器（含岸站/卫星增删改与 YAML/JSON 双向同步）以及勾选启用子系统自动填充默认业务速率与必需基础设施的智能联动防坑机制。
+- **全量验证结果**：
+  - 后端 TDD 新增 `test_phase8_protocol_fixes.py`（10 项）与 `test_phase8_custom_scenarios_api.py`（1 项全生命周期），`uv run --directory backend pytest -v` → **97 passed**；
+  - 前端 TDD 新增 `DiagnosticsCharts.test.tsx`（3 项）与 `CustomScenarioWorkflow.test.tsx`（1 项），`npm --prefix frontend test` → **8 test files, 19 passed**，`npm --prefix frontend run build` → **零错误通过**；
+  - 真实浏览器 `1440×900` 端到端走查验证了 `open_ocean_sat`、`coastal_transition`、瀑布图 CH75/76 独立泳道、VDE-SAT 诊断分布图、智能联动、可视化编辑器保存/刷新持久化/删除全流程，并顺手精修了 VDE-SAT 分布图图例与 X 轴标签防裁切排布。
+
 ---
 
-## 10. 已知限制与建模假设
+## 10. Phase 8 执行记录（前后端一体化打包与双端发布：macOS & Windows）
+
+- **交付文件清单**：
+  - **后端路径隔离与打包运行时**：
+    - `backend/src/vdes_sim/core/paths.py`（开发态 / PyInstaller `sys._MEIPASS` 冻结态只读资源解析与 macOS `~/Library/Application Support/VDES-AIS-Simulator` / Windows `%APPDATA%/VDES-AIS-Simulator` 可写数据目录解析，支持 `VDES_DATA_DIR` / `VDES_SCENARIOS_DIR` / `VDES_FRONTEND_DIST_DIR` 覆写）
+    - `backend/src/vdes_sim/scenarios/loader.py`（接入 `core/paths.py`，冻结态或设置 `VDES_DATA_DIR` 时将自定义场景落盘至可写数据目录，开发态保持 `scenarios/custom/` 零回归）
+    - `backend/src/vdes_sim/api/app.py` & `jobs.py`（双路径 `/api/health` + `/api/v1/health`、FastAPI 静态 `frontend/dist` 挂载与非 `/api|/ws|/docs|/redoc|/openapi.json` SPA 回退、lifespan 优雅回收 `JobManager`）
+    - `backend/src/vdes_sim/launcher.py` & `backend/launcher.py`（顶层 `multiprocessing.freeze_support()`、`--port 0` 动态空闲端口绑定、stdout 单行 `VDES_BACKEND_READY:{"port": ...}` 握手信号、日志定向至 stderr 与文件、`--watch-stdin` 父进程断连孤儿防护）
+    - `backend/pyproject.toml` & `backend/uv.lock`（新增 `packaging` 依赖组含 `pyinstaller>=6.11.0`，`uv.lock` 保持默认 PyPI 源）
+  - **前端相对路径与动态 WebSocket**：
+    - `frontend/src/api/ws.ts` & `frontend/src/api/ws.test.ts`（彻底移除硬编码 `8000` 端口，动态适配任意端口及 `ws://`/`wss://`）
+  - **PyInstaller 规格与图标资产**：
+    - `packaging/pyinstaller/vdes_backend.spec`（`onedir` 模式，显式声明 `uvicorn`/`fastapi`/`pydantic`/`numpy`/`scipy`/`vdes_sim` `hiddenimports`，仅打入只读内置 `scenarios/*.yaml` 与 `frontend/dist/`）
+    - `scripts/generate_icons.py` & `packaging/icons/{icon.svg,icon.png,icon.ico,icon.icns}`（雷达/LEO 轨道风格全套跨平台工程图标）
+  - **Electron 桌面壳与打包配置**：
+    - `desktop/package.json`、`desktop/package-lock.json`、`desktop/electron-builder.yml`
+    - `desktop/src/{main.mjs,preload.cjs,splash.html}`（Sidecar 拉起与 `VDES_BACKEND_READY` + `/api/health` 双重握手、启动 Splash 页、原生保存弹窗下载体验、工程菜单栏含 DevTools/重启后端/打开用户数据与日志目录、跨平台进程树彻底清理 `taskkill /pid <pid> /T /F` 与 POSIX `kill(-pid)`）
+  - **自动化脚本、真实冻结冒烟测试与双端 CI**：
+    - `scripts/smoke_test_bundle.py`、`scripts/build_mac.sh`、`scripts/build_win.ps1`、`.github/workflows/build-desktop.yml`
+  - **TDD 测试套件**：
+    - `backend/tests/test_paths.py`（4 项）、`backend/tests/test_launcher.py`（3 项）、`frontend/src/api/ws.test.ts`（3 项）
+- **严格 TDD 与实机打包验收结果**：
+  - **Red → Green**：先编写 `test_paths.py`、`test_launcher.py` 与 `ws.test.ts` 验证失败，再完成实现使全部用例转绿。
+  - **后端全量回归**：`uv run --no-sync --directory backend pytest -v` → **104 passed (35.99s)**，零回归；
+  - **前端全量回归与构建**：`npm --prefix frontend test -- --run && npm --prefix frontend run build` → **9 test files, 22 passed**，`tsc && vite build` **零错误通过 (1.59s)**；
+  - **本机 macOS (arm64) 端到端实测构建**：执行 `bash scripts/build_mac.sh --skip-sync` 全流程通过（耗时 1m28s）：
+    - PyInstaller `onedir` 产物：`packaging/dist/vdes_backend/`（**77 MB**）；
+    - 真实冻结产物冒烟测试（分别对 `packaging/dist/vdes_backend/vdes_backend` 与最终 `.app/Contents/Resources/backend/vdes_backend/vdes_backend` 均验证通过）：动态端口握手、`/api/health` & `/api/v1/health`、SPA `/` + `/sweep` 与 `/api/nonexistent` 404 隔离、4 内置预设加载、`VDES_DATA_DIR` 可写隔离、**2-worker 多进程 2-point Sweep（4 runs: N=8 → 1.35 kbps / PDR 99.9%, N=12 → 1.08 kbps / PDR 99.0%）**、发送终止信号后 **0.29 s** 退出且零残留进程；
+    - 最终 macOS 交付安装包（`release/`）：
+      - `release/VDES-AIS-Simulator-0.1.0-mac-arm64.dmg`（**151 MB**）
+      - `release/VDES-AIS-Simulator-0.1.0-mac-arm64.zip`（**146 MB**）
+- **关键工程决策**：
+  - **stdout 协议纯净性**：`launcher.py` 将 Uvicorn `default` 与 `access` 日志全部重定向至 `stderr`（并在冻结态同步落盘至 `logs/backend.log`），保证 `stdout` 仅输出结构化就绪信号 `VDES_BACKEND_READY:{"port": ...}`。
+  - **Windows 管道与无黑框兼顾**：PyInstaller spec 保持 `console=True` 确保 Windows 下 `stdin`/`stdout` 管道稳定可用，同时 Electron `spawn()` 传入 `windowsHide: true` 彻底隐藏控制台黑框。
+  - **工作区内缓存隔离**：构建脚本通过 `PYINSTALLER_CONFIG_DIR` 将 PyInstaller 缓存收拢至 `packaging/build/pyinstaller_cache`，避免污染宿主机用户目录。
+
+---
+
+## 11. 已知限制与建模假设
 
 1. **物理层抽象**：采用时隙级功率、$C/(N_0+I_0)$、同频捕获与 Step/Sigmoid PER 映射，不执行逐采样点调制解调与 Turbo 迭代译码。
 2. **UTC 同步假设**：默认各船载终端具备直接 UTC 同步（±100 µs 内），暂不仿真全网无 GNSS 时的多级信号灯（Semaphore）时钟漂移。
@@ -280,11 +351,16 @@
 
 ---
 
-## 11. 全栈交付与本地运行指南（Phase 0 – Phase 7 全部完成）
+## 12. 全栈交付、开发运行与双端打包指南（Phase 0 – Phase 8 全部完成）
 
-全部 8 个阶段（Phase 0–7）已验收交付，本地启动全栈工作台命令：
-1. **启动后端 FastAPI**：`uv run --directory backend uvicorn vdes_sim.api.app:app --reload --port 8000`
-2. **启动前端工作台**：`npm --prefix frontend run dev`（访问 `http://localhost:5173`，`/api` 与 WebSocket 自动代理至 `127.0.0.1:8000`）
-3. **运行全量自动化验证**：
+全部阶段（Phase 0–8）已验收交付：
+1. **开发模式启动（前后端分离热重载，100% 保留）**：
+   - 后端 FastAPI：`uv run --directory backend uvicorn vdes_sim.api.app:app --reload --port 8000`
+   - 前端工作台：`npm --prefix frontend run dev`（访问 `http://localhost:5173`，`/api` 与 WebSocket 自动代理至 `127.0.0.1:8000`）
+2. **全量自动化验证**：
    - 后端：`uv run --directory backend pytest -v`
    - 前端测试与构建：`npm --prefix frontend test && npm --prefix frontend run build`
+3. **双端桌面安装包一键构建**：
+   - **macOS 本地打包**（产出 `release/*.dmg` 与 `*.zip`）：`bash scripts/build_mac.sh`（可选 `--arch x64`）
+   - **Windows 本地打包**（产出 `release/*.exe` 与便携 `*.zip`）：`powershell -ExecutionPolicy Bypass -File scripts/build_win.ps1`
+   - **GitHub Actions 双端云端构建**：推送代码后在仓库 Actions 页手动触发 `Build Desktop Installers (macOS & Windows)`，或推送 `v*` 标签（如 `git tag v0.1.0 && git push origin v0.1.0`）自动产出并发布 macOS + Windows 双端安装包。

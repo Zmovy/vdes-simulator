@@ -680,10 +680,12 @@ class AsmProtocolEngine(ProtocolEngine):
                 rx_event.channel, rx_event.global_slot, num_slots=num_slots
             )
 
-        if not rx_event.decoded_ok or rt is None:
+        if not rx_event.decoded_ok:
             return
 
         self.rx_decoded += 1
+        if rt is None:
+            return
         meta = rx_event.payload_meta
         msg_type = meta.get("msg_type")
         slot = rx_event.global_slot % SLOTS_PER_FRAME
