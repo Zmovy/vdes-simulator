@@ -13,8 +13,8 @@
 | **Phase 2** | AIS 协议引擎（ITU-R M.1371-6） | `Completed` | `36 passed` (1.85s, **94% AIS cov**) | `1 passed` + `build OK` | `protocols/ais/` | `5b78c0d` |
 | **Phase 3** | ASM 协议引擎（ITU-R M.2092-2 Annex 3） | `Completed` | `46 passed` (2.11s, **95% ASM cov**) | `1 passed` + `build OK` | `protocols/asm/` | `881c9c3` |
 | **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Completed` | `56 passed` (2.54s, **94% VDE-TER cov**) | `1 passed` + `build OK` | `protocols/vde_ter/` | `849e003` |
-| **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Completed` | `65 passed` (2.77s, **91% VDE-SAT cov**) | `1 passed` + `build OK` | `protocols/vde_sat/` | `feat(vde-sat)` (本阶段提交) |
-| **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Pending` | — | — | `coupling/`, `scenarios/`, `sweep/`, `api/` | — |
+| **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Completed` | `65 passed` (2.77s, **91% VDE-SAT cov**) | `1 passed` + `build OK` | `protocols/vde_sat/` | `deece0f` |
+| **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Completed` | `82 passed` (24.47s, **95% total cov**) | `1 passed` + `build OK` | `coupling/`, `scenarios/`, `sweep/`, `api/` | `feat(coupling-api)` (本阶段提交) |
 | **Phase 7** | React + ECharts 交互式可视化工作台 | `Pending` | — | — | `frontend/src/{api,stores,components,charts}` | — |
 
 ---
@@ -147,6 +147,8 @@
 
 ## 7. Phase 5 执行记录（VDE-SAT 协议引擎，ITU-R M.2092-2 Annex 5）
 
+- **Commit Hash**：`deece0f`
+
 - **交付文件清单**：
   - `backend/src/vdes_sim/protocols/vde_sat/slotmap.py`（Table 64 六组频道对 A–F 完整定义含 Pair E UL `157.2125 MHz` 规范值；默认 3 子帧 `810 + 720 + 720 = 2250` SBB Slotmap Figs. 52–53；§ A5-3.6 半双工 `UL→DL / UL→Dynamic / Dynamic→DL` 通用 Guard Slot 自动插入与 RAC 扣减 vs 全双工免 GS；§ A5-3.8 / Fig. 54 `6 × 5-slot` DSCH 子信道与 DC0–DC5 1:1 绑定；跨子帧连续 RAC 突发候选收集与 DL 上行/UL 下行 DC 分组顺序）
   - `backend/src/vdes_sim/protocols/vde_sat/rac.py`（Table 72 MAC `#10` 控制消息含 `MediaAccessPriority`、15-slot 步长 SI、`15 min = 33,750 slots` 3 次滑窗限流与 Field 12 `Additional Link ID on RAC` 位图；默认 5-slot Link ID 20 `#20/#23/#24–28/#33/#36` 与 M.2092-2 Tables 90–91 变长 `#37/#38` Link ID 21–24 自动选阶；§ A5-3.14 AIS 优先避让与最多 3 次重试；注册 `sat_load_adaptive_mac_si` 与 `sat_fixed_si` 至 `DEFAULT_PLUGIN_REGISTRY`）
@@ -173,25 +175,50 @@
 
 ---
 
-## 8. 已知限制与建模假设
+## 8. Phase 6 执行记录（全栈耦合仲裁、预设场景、扫参引擎与 FastAPI）
+
+- **交付文件清单**：
+  - `backend/src/vdes_sim/coupling/arbiter.py`（`TransceiverArbiter`：严格执行 ITU-R M.2092-2 § A4-4.19.1 / Annex 6 § A6-4 的 `P1 AIS > P2 ASM > P3 VDE-TER (TBB 区内) > P4 VDE-SAT` 单发仲裁、M.1371-6 § A2-2.11.1 AIS 邻槽异信道 25 ms 切换保护、TBB 覆盖区内共享频段 Pair C–F 保护 vs 专用 Pair A/B 放行、AIS 中途抢占低优先级多时隙突发、共址半双工自干扰 RX 阻塞；`SharedSlotLedger`：跨 4 大引擎的懒加载脏标记缓存 2250 时隙共享账本，同时兼容 `get_view(node_id)` 与 VDE-SAT `get_state(node_id, ch, slot)`）
+  - `backend/src/vdes_sim/coupling/simulator.py`（`VdesSimulator` 统一驱动 Standalone & Coupled 5 阶段同步步进 DES 管线、内置 `PoissonTrafficGenerator` / `PeriodicTrafficGenerator` / `BurstStormTrafficGenerator` 与 `LogNormalShadowingWrapper` 插件注册、全链路 2250 时隙瀑布遥测与 SPEC.md § 5.3 效率折损归因）
+  - `backend/src/vdes_sim/coupling/__init__.py`
+  - `backend/src/vdes_sim/scenarios/{schema.py, loader.py, __init__.py}`（Pydantic v2 `ScenarioConfig` / `SweepRequest` / `SlaConfig` 与 YAML/JSON 校验加载器）
+  - `scenarios/{port_dense, coastal_transition, open_ocean_sat, emergency_storm}.yaml`（SPEC.md § 5.2 全部 4 个内置预设场景）
+  - `backend/src/vdes_sim/sweep/{sla.py, runner.py, __init__.py}`（Student-t 95% 置信区间聚合、线性插值 SLA 容量拐点检测与瓶颈识别、`ProcessPoolExecutor` 多进程蒙特卡洛扫参器及受限环境顺序回退）
+  - `backend/src/vdes_sim/api/{jobs.py, exporter.py, routes.py, ws.py, app.py, __init__.py}`（线程安全异步任务管理器 + 协作取消、全部 11 个 REST & WebSocket API 端点、CSV/JSON/Markdown 一键导出器）
+  - `backend/tests/{test_phase6_coupling.py, test_phase6_scenarios.py, test_phase6_sweep_sla.py, test_phase6_api.py}`（17 项新增单元、集成、多进程扫参与全链路 REST/WS/导出测试）
+- **严格 TDD 验证结果**：
+  - **Red**：先编写 4 份 Phase 6 测试文件并运行 `pytest`，确认全部因待实现模块缺失报 `ModuleNotFoundError` 按预期失败。
+  - **Green & Refactor**：
+    - 全量后端回归与覆盖率：`uv run --directory backend --offline pytest -v --cov=vdes_sim --cov-report=term-missing` → **82 passed (24.47s)**，平台总语句覆盖率 **95%**（9041 stmts, 459 missed；Phase 6 新增模块覆盖率：`coupling/arbiter.py` **97%**、`coupling/simulator.py` **97%**、`api/routes.py` **100%**、`api/app.py` **100%**、`api/exporter.py` **93%**、`api/ws.py` **89%**、`api/jobs.py` **88%**、`scenarios/schema.py` **93%**、`scenarios/loader.py` **84%**、`sweep/sla.py` **92%**、`sweep/runner.py` **89%**，全面超过 ≥ 85% 门槛）。
+    - 前端回归：`npm --prefix frontend test` → **1 passed (582ms)**；`npm --prefix frontend run build` → `tsc && vite build` **成功 (332ms)**。
+- **关键验证与工程决策**：
+  - **懒加载跨层账本优化**：`SharedSlotLedger.get_view(node_id)` 返回 `_LazyLedgerSlotView` 代理并配合每节点 `mark_dirty(node_id)` 缓存，消除空闲时隙上冗余的 2250×2 槽扫描，将全栈耦合 1 分钟多子系统仿真从 >10 s 加速至亚秒级（12 项耦合+场景集成测试合计 **1.55 s**）。
+  - **VDE-SAT 跨层接口统一**：`SharedSlotLedger` 同时提供 `get_view(node_id)`（供 ASM / VDE-TER 使用）与 `get_state(node_id, ch, slot)`（供 VDE-SAT § A5-3.14 避让使用），实现 4 大协议引擎零侵入耦合。
+  - **确定性多进程扫参**：`SweepRunner` 按 `(point_idx, seed_idx)` 索引聚合 `ProcessPoolExecutor` 输出，确保无论子进程完成顺序如何，两次独立多进程扫参输出逐字段 100% 一致；40 船混合船队 1 分钟 AIS 负载实测 `~4.25%`，与理论估算 `~4.0%` 精确吻合，并在 `2.5%` SLA 门限下准确线性插值出容量拐点。
+  - **WebSocket 防竞态回放**：`JobManager.subscribe(job_id)` 原子返回历史事件队列与实时订阅队列，确保即使极快完成的单次仿真在 WS 建立前已终结，前端也能可靠收到 `completed` 终态消息。
+
+---
+
+## 9. 已知限制与建模假设
 
 1. **物理层抽象**：采用时隙级功率、$C/(N_0+I_0)$、同频捕获与 Step/Sigmoid PER 映射，不执行逐采样点调制解调与 Turbo 迭代译码。
 2. **UTC 同步假设**：默认各船载终端具备直接 UTC 同步（±100 µs 内），暂不仿真全网无 GNSS 时的多级信号灯（Semaphore）时钟漂移。
 3. **卫星轨道默认几何**：默认 600 km 圆轨道 LEO 过境几何，后续可通过自定义星历或仰角轨迹配置扩展。
-4. **地面海面传播模型**：默认 `maritime_two_ray` 采用 FSPL 与两径海面反射渐近线切换叠加超视距绕射衰减（`0.6 dB/km` beyond $d_{\text{RLOS}}$），用于代表典型 20–50 NM 海上 VHF 传播特征；后续可通过 `BasePropagationModel` 插件替换为 ITU-R P.1546-6 查表或对数正态阴影包装器。
-5. **AIS 转向插报抽象**：当前 Class A / Class B SO 在 `DynamicReportingController` 触发转向（>5° vs 30 s 均值、>20 s 恢复）后立即缩短有效上报间隔并由 `SotdmaController` 重排发射节拍；在后续全栈耦合中可直接复用该上报间隔控制器，无需重复维护航向历史。
+4. **地面海面传播模型**：默认 `maritime_two_ray` 采用 FSPL 与两径海面反射渐近线切换叠加超视距绕射衰减（`0.6 dB/km` beyond $d_{\text{RLOS}}$），用于代表典型 20–50 NM 海上 VHF 传播特征；已支持通过 `log_normal_shadowing` 叠加对数正态阴影衰落。
+5. **AIS 转向插报抽象**：当前 Class A / Class B SO 在 `DynamicReportingController` 触发转向（>5° vs 30 s 均值、>20 s 恢复）后立即缩短有效上报间隔并由 `SotdmaController` 重排发射节拍。
+6. **作业存储**：当前 `JobManager` 采用进程内线程安全内存字典存储任务与结果，适合单机本地工程工作台；若未来部署多实例分布式后端可平滑替换为 Redis/SQLite 存储。
 
 ---
 
-## 9. 下一阶段（Phase 6）新会话启动检查项
+## 10. 下一阶段（Phase 7）新会话启动检查项
 
-- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 5 实际 Commit Hash 并在 Phase 6 收尾时回填至第 1 节与第 7 节。
-- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（65 backend + 1 frontend）。
-- [ ] 阅读 `DESIGN.md` 第 2–6 节、`SPEC.md` 第 1.3 & 5 节以及 `IMPLEMENT.md` 中 Phase 6 任务与 TDD 测试清单。
-- [ ] 严格遵循 Red → Green → Refactor，先编写 `backend/tests/test_phase6_*.py`，再按模块实现：
-  - `backend/src/vdes_sim/coupling/{arbiter.py, simulator.py}`：`TransceiverArbiter`（P1 AIS > P2 ASM > P3 VDE-TER in TBB > P4 VDE-SAT、单发多收与共址半双工自干扰阻塞）与 `VdesSimulator`（驱动 Standalone & Coupled 模式、输出 2250-slot 瀑布遥测与效率折损归因）。
-  - `backend/src/vdes_sim/scenarios/{schema.py, loader.py}` 及 `scenarios/{port_dense, coastal_transition, open_ocean_sat, emergency_storm}.yaml`。
-  - `backend/src/vdes_sim/sweep/{runner.py, sla.py}`：`ProcessPoolExecutor` 并发蒙特卡洛扫参、95% 置信区间聚合与 SLA 容量拐点判定。
-  - `backend/src/vdes_sim/api/{routes.py, ws.py, exporter.py, jobs.py}`：完整 REST + WebSocket API 及 CSV/JSON/Markdown 导出。
-- [ ] 注意 4 大子引擎跨层协同接口已就绪：`AisProtocolEngine`、`AsmProtocolEngine`、`VdeTerProtocolEngine`、`VdeSatProtocolEngine` 均已实现 `ProtocolEngine` ABC 与 `get_slot_occupancy_view(node_id)`，且支持 `ctx.shared_ledger` 查询。
-- [ ] 完成后确保后端全量覆盖率 ≥ 85%、全部测试通过，更新 `PROCESS.md` 并执行 `feat(coupling-api): ...` 原子提交。
+- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 6 实际 Commit Hash 并在 Phase 7 收尾时回填至第 1 节与第 8 节。
+- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（82 backend + 1 frontend）。
+- [ ] 阅读 `DESIGN.md` 第 6–7 节与 `IMPLEMENT.md` 中 Phase 7 文件清单、UI 布局与 Vitest 测试清单。
+- [ ] 严格遵循 Red → Green → Refactor，先编写 `frontend/src/**/*.test.tsx`，再按模块实现：
+  - `frontend/src/api/{types.ts, client.ts, ws.ts}`：与后端 `/api/v1/*` 和 `WS /api/v1/ws/jobs/{job_id}` 精确对齐的 TypeScript Strict 契约客户端（严禁硬编码假数据冒充仿真结果）。
+  - `frontend/src/stores/workbenchStore.ts`：管理预设场景、实时编辑配置、解析上限、单次/扫参任务状态、WS 进度与结果缓存。
+  - `frontend/src/components/{HeaderBar.tsx, ScenarioPanel.tsx, YamlModal.tsx, SlaConfigPanel.tsx, ExportBar.tsx}`：深色射频/海事工程仪表盘控件、4 预设场景切换、独立/耦合切换、空闲 LC 借用与 `#37/#38` 开关、YAML/JSON 校验弹窗、导出栏。
+  - `frontend/src/charts/{CapacityDualTrackChart.tsx, LatencyCdfChart.tsx, EfficiencyLossChart.tsx, SlotWaterfallChart.tsx, DiagnosticsCharts.tsx}`：ECharts 5 双轨容量曲线（实测均值 + 95% 置信带 + 理论解析上限虚线 + SLA 拐点垂直标注）、时延 CDF、效率折损堆叠柱状图、2250 时隙多通道瀑布图与子系统诊断图。
+  - `frontend/src/pages/WorkbenchPage.tsx` 并接入 `frontend/src/App.tsx`。
+- [ ] 完成后确保 `npm --prefix frontend test`、`npm --prefix frontend run build` 与 `uv run --directory backend --offline pytest -v` 全部通过，更新 `PROCESS.md` 并执行 `feat(frontend): ...` 原子提交。

@@ -1,0 +1,81 @@
+id: coastal_transition
+name: "近海/离岸过渡区"
+description: "岸站位于原点，船只分布在 15–60 NM 离岸走廊（TBB 覆盖区内外混合），量化 VDE-TER 边缘低 SNR 触发 ACM Link ID 19->18->17 吞吐阶梯与区外船间直连效率。"
+mode: coupled
+duration_frames: 2
+seed: 102
+topology:
+  num_vessels: 60
+  center_lat_deg: 31.20
+  center_lon_deg: 121.80
+  area_radius_nm: 60.0
+  min_distance_nm: 15.0
+  max_distance_nm: 60.0
+  class_a_ratio: 0.70
+  class_b_so_ratio: 0.20
+  class_b_cs_ratio: 0.10
+  speed_min_knots: 8.0
+  speed_max_knots: 22.0
+  anchored_ratio: 0.05
+  turning_ratio: 0.10
+  shore_stations:
+    - node_id: 10000
+      mmsi: 4120001
+      name: "CoastalVTS-East"
+      lat_deg: 31.20
+      lon_deg: 121.80
+      antenna_height_m: 65.0
+      coverage_radius_nm: 30.0
+      tx_power_w: 12.5
+  leo_satellites: []
+phy:
+  per_model: sigmoid
+  propagation_model: maritime_two_ray
+  ship_noise_mode: ship_emi
+  shadowing_std_db: 0.0
+  colocated_half_duplex: true
+  enforce_tbb_spectrum_sharing: true
+ais:
+  enabled: true
+  enable_msg27: true
+  enable_static_msg5: false
+  skip_init_listen: true
+  reporting_interval_ref_s: 10.0
+asm:
+  enabled: true
+  skip_init_listen: true
+  use_fec: true
+  default_link_id: 7
+  tx_power_w: 12.5
+vde_ter:
+  enabled: true
+  bandwidth_khz: 100
+  duplex: true
+  enable_idle_lc_borrowing: false
+  max_lcs_per_vessel: 1
+  acm_policy: threshold_hysteresis
+  scheduler: sjf
+  rac_backoff_policy: load_adaptive_mac_si
+  ais_conflict_avoidance: true
+vde_sat:
+  enabled: false
+  pair_id: A
+  half_duplex: true
+traffic:
+  generator: poisson
+  ais_ratdma_rate_per_vessel_per_min: 0.1
+  asm_short_rate_per_vessel_per_min: 0.5
+  asm_payload_bits: 512
+  asm_addressed_ratio: 0.4
+  vde_ter_short_rate_per_vessel_per_min: 1.0
+  vde_ter_short_payload_bytes: 120
+  vde_ter_short_ack_ratio: 0.6
+  vde_ter_long_rate_per_vessel_per_min: 0.25
+  vde_ter_long_payload_bytes: 6144
+  vde_ter_s2s_ratio: 0.45
+sla:
+  min_pdr: 0.90
+  max_avg_latency_s: 8.0
+  max_p95_latency_s: 15.0
+  max_ais_channel_load: 0.50
+capture_waterfall_frames: 1

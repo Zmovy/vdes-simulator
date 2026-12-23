@@ -1,9 +1,14 @@
 """FastAPI application entrypoint for VDES & AIS Simulation Platform."""
 
+from __future__ import annotations
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from vdes_sim import NORMATIVE_STANDARDS, __version__
+from vdes_sim.api.jobs import JobManager
+from vdes_sim.api.routes import router as api_router
+from vdes_sim.api.ws import ws_router
 
 
 def create_app() -> FastAPI:
@@ -20,6 +25,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.state.job_manager = JobManager()
 
     @app.get("/api/v1/health")
     def health_check() -> dict[str, object]:
@@ -29,6 +35,8 @@ def create_app() -> FastAPI:
             "standards": list(NORMATIVE_STANDARDS),
         }
 
+    app.include_router(api_router)
+    app.include_router(ws_router)
     return app
 
 

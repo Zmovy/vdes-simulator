@@ -1,0 +1,84 @@
+id: open_ocean_sat
+name: "远洋开阔海域卫星覆盖"
+description: "直径 2000 km 远洋区域，600 km LEO 卫星动态过境，耦合 VDE-SAT（Pair A 专用频段 + #37/#38 变长短消息与上下行长报文）与 AIS 长距 Msg 27，量化 PFD 掩模与仰角对链路和 RAC 容量的制约。"
+mode: coupled
+duration_frames: 3
+seed: 2026
+topology:
+  num_vessels: 150
+  center_lat_deg: 20.0
+  center_lon_deg: -150.0
+  area_radius_nm: 450.0
+  min_distance_nm: 0.0
+  max_distance_nm: 450.0
+  class_a_ratio: 0.85
+  class_b_so_ratio: 0.15
+  class_b_cs_ratio: 0.0
+  speed_min_knots: 10.0
+  speed_max_knots: 20.0
+  anchored_ratio: 0.0
+  turning_ratio: 0.05
+  shore_stations: []
+  leo_satellites:
+    - node_id: 20000
+      sat_id: 1
+      subsatellite_lat_deg: 17.5
+      subsatellite_lon_deg: -150.0
+      altitude_km: 600.0
+      inclination_deg: 97.8
+      ground_track_bearing_deg: 5.0
+      orbital_speed_kms: 7.56
+      half_duplex: true
+      tx_power_dbw: -10.2
+      min_elevation_deg: 5.0
+phy:
+  per_model: sigmoid
+  propagation_model: maritime_two_ray
+  ship_noise_mode: ship_emi
+  shadowing_std_db: 0.0
+  colocated_half_duplex: true
+  enforce_tbb_spectrum_sharing: true
+ais:
+  enabled: true
+  enable_msg27: true
+  enable_static_msg5: false
+  skip_init_listen: true
+  reporting_interval_ref_s: 10.0
+asm:
+  enabled: false
+  skip_init_listen: true
+vde_ter:
+  enabled: false
+vde_sat:
+  enabled: true
+  pair_id: A
+  half_duplex: true
+  enable_variable_short_messages: true
+  additional_rac_link_ids: [21, 22, 23, 24]
+  rac_15min_access_limit: 3
+  enforce_pfd_mask: true
+  acm_policy: sat_threshold_hysteresis
+  scheduler: fifo
+  rac_backoff_policy: sat_load_adaptive_mac_si
+  ul_link_id_ref: 24
+  dl_long_link_id_ref: 27
+  dl_short_link_id_ref: 34
+traffic:
+  generator: poisson
+  ais_ratdma_rate_per_vessel_per_min: 0.0
+  asm_short_rate_per_vessel_per_min: 0.0
+  vde_ter_short_rate_per_vessel_per_min: 0.0
+  vde_ter_long_rate_per_vessel_per_min: 0.0
+  vde_sat_ul_short_rate_per_vessel_per_min: 0.6
+  vde_sat_ul_short_payload_bytes: 60
+  vde_sat_ul_short_ack_ratio: 0.6
+  vde_sat_ul_long_rate_per_vessel_per_min: 0.05
+  vde_sat_ul_long_payload_bytes: 2048
+  vde_sat_dl_long_rate_per_min: 1.0
+  vde_sat_dl_long_payload_bytes: 12288
+sla:
+  min_pdr: 0.90
+  max_avg_latency_s: 15.0
+  max_p95_latency_s: 30.0
+  max_ais_channel_load: 0.50
+capture_waterfall_frames: 1

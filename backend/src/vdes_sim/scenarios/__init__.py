@@ -1,1 +1,51 @@
-"""Package scenarios (scheduled for implementation per IMPLEMENT.md)."""
+"""Scenario configuration schemas, YAML/JSON loader, and preset catalog."""
+
+from vdes_sim.scenarios.loader import (
+    get_scenarios_dir,
+    list_preset_scenarios,
+    load_preset_scenario,
+    load_scenario_file,
+    parse_and_validate_scenario,
+    scenario_to_yaml,
+)
+from vdes_sim.scenarios.schema import (
+    AisConfig,
+    AsmConfig,
+    LeoSatelliteSpec,
+    PhyConfig,
+    ScenarioConfig,
+    ScenarioSummary,
+    ScenarioValidationResult,
+    ShoreStationSpec,
+    SimulationMode,
+    SlaConfig,
+    SweepRequest,
+    TopologyConfig,
+    TrafficConfig,
+    VdeSatConfig,
+    VdeTerConfig,
+)
+
+__all__ = [
+    "AisConfig",
+    "AsmConfig",
+    "LeoSatelliteSpec",
+    "PhyConfig",
+    "ScenarioConfig",
+    "ScenarioSummary",
+    "ScenarioValidationResult",
+    "ShoreStationSpec",
+    "SimulationMode",
+    "SlaConfig",
+    "SweepRequest",
+    "TopologyConfig",
+    "TrafficConfig",
+    "VdeSatConfig",
+    "VdeTerConfig",
+    "get_scenarios_dir",
+    "list_preset_scenarios",
+    "load_preset_scenario",
+    "load_scenario_file",
+    "parse_and_validate_scenario",
+    "scenario_to_yaml",
+]
