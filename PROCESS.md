@@ -10,8 +10,8 @@
 | :---: | :--- | :---: | :---: | :---: | :--- | :--- |
 | **Phase 0** | 初始化、五文档规范体系与 Monorepo 脚手架 | `Completed` | `1 passed` (0.48s) | `1 passed` + `build OK` | 5-Doc 体系 + 后端/前端骨架 + 烟雾测试 | `dd35c6d` |
 | **Phase 1** | 公共时基、几何/物理层引擎与理论解析上限 | `Completed` | `24 passed` (0.61s, **99% cov**) | `1 passed` + `build OK` | `core/`, `phy/`, `plugins/`, `analytics/` | `ec559e8` |
-| **Phase 2** | AIS 协议引擎（ITU-R M.1371-6） | `Completed` | `36 passed` (1.85s, **94% AIS cov**) | `1 passed` + `build OK` | `protocols/ais/` | `feat(ais)` (本阶段提交) |
-| **Phase 3** | ASM 协议引擎（ITU-R M.2092-2 Annex 3） | `Pending` | — | — | `protocols/asm/` | — |
+| **Phase 2** | AIS 协议引擎（ITU-R M.1371-6） | `Completed` | `36 passed` (1.85s, **94% AIS cov**) | `1 passed` + `build OK` | `protocols/ais/` | `5b78c0d` |
+| **Phase 3** | ASM 协议引擎（ITU-R M.2092-2 Annex 3） | `Completed` | `46 passed` (2.11s, **95% ASM cov**) | `1 passed` + `build OK` | `protocols/asm/` | `feat(asm)` (本阶段提交) |
 | **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Pending` | — | — | `protocols/vde_ter/` | — |
 | **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Pending` | — | — | `protocols/vde_sat/` | — |
 | **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Pending` | — | — | `coupling/`, `scenarios/`, `sweep/`, `api/` | — |
@@ -61,6 +61,7 @@
 
 ## 4. Phase 2 执行记录（AIS 协议引擎，ITU-R M.1371-6）
 
+- **Commit Hash**：`5b78c0d`
 - **交付文件清单**：
   - `backend/src/vdes_sim/protocols/ais/reporting.py`（Tables 1–2 动态上报间隔、30 s 航向均值转向检测、20 s 恢复保持、3 min 降速延迟、走锚判定与 Class B "SO" 4 帧 `<50% / ≥65%` 迟滞器）
   - `backend/src/vdes_sim/protocols/ais/slot_selection.py`（2250 槽双信道 `AisFrameMap`、120 NM 5 级意定复用 Rule 1→5、最远台站优先、1 帧复用排除、邻槽 ±1 与异信道同槽禁选、3 min 静默超时、跨层 `SlotStateView` 导出）
@@ -86,7 +87,36 @@
 
 ---
 
-## 5. 已知限制与建模假设
+## 5. Phase 3 执行记录（ASM 协议引擎，ITU-R M.2092-2 Annex 3）
+
+- **交付文件清单**：
+  - `backend/src/vdes_sim/protocols/asm/slot_selection.py`（Tables 25–33 消息 ID 0–7 与应用数据位宽表、Link ID 1–7 单包匹配与 Link ID 4 卫星 8 ms 保护校验、`AsmFrameMap` 双信道帧图及滚动 2250 槽每信道负载计量、Msg 7 Link ID 5 FATDMA 120 NM 预留、§ A3-4.5.3 / Fig. 16 五级 AIS 保护候选时隙筛选与多时隙连续块校验）
+  - `backend/src/vdes_sim/protocols/asm/ratdma.py`（Table 19 / Fig. 17 p-persistent RATDMA 状态机：`SI = 235`、初始 `RTCSC ≥ 8`、最大初始发射概率 `12%`、`RTPI = (100 - RTP2) / RTCSC`、外部占用时自动补齐维持 `RTCSC + RTA ≥ 8` 与末候选必发保障）
+  - `backend/src/vdes_sim/protocols/asm/mitdma.py`（Table 20 38-bit MITDMA 通信状态、Tables 27/29 自动分段最多 15 块、`Block 0` 强制 1-slot RATDMA、同信道链式预约 `[20, 255]` 步长、寻址链最后 3 块重复通告 1-slot Msg 5 ACK 槽位、Table 31 16-bit ACK/NACK 掩码编解码、§ A3-6.5.2 / Table 23 强制重发 `Block 0` 的选择性重传及最多 3 次重传 / 超 22 slots/min 放弃机制）
+  - `backend/src/vdes_sim/protocols/asm/rate_control.py`（§ A3-5.3 单信道独立滑动 1 分钟 `50 新发 + 22 重传 slots/min` 限流器、Table 21 `<10% (1×) / 10–30% (2×) / >30% (3×)` Mandatory Quiet Time 计算与计时器）
+  - `backend/src/vdes_sim/protocols/asm/engine.py`（实现 `ProtocolEngine` ABC 的 `AsmProtocolEngine`、ASM1/ASM2 双信道交替与同信道 ACK/MITDMA、支持 `ctx.shared_ledger` 与 Phase 2 `AisProtocolEngine.get_slot_occupancy_view()` 跨层接入、以及向量化 `run_asm_standalone_simulation` 独立仿真包装器）
+  - `backend/src/vdes_sim/protocols/asm/__init__.py`
+  - `backend/tests/test_phase3_asm.py`（10 项协议合规、边界条件、跨层协同与密集负载测试）
+- **严格 TDD 验证结果**：
+  - **Red**：先编写 `tests/test_phase3_asm.py` 运行 `pytest` 确认因模块尚未实现报 `ImportError` 失败。
+  - **Green & Refactor**：
+    - Phase 3 验收：`uv run --directory backend --offline pytest tests/test_phase3_asm.py -v --cov=vdes_sim.protocols.asm --cov-report=term-missing` → **10 passed (1.36s)**，包总语句覆盖率 **95%**（1315 stmts, 64 missed；`__init__.py` 100%、`slot_selection.py` 97%、`ratdma.py` 96%、`rate_control.py` 96%、`engine.py` 95%、`mitdma.py` 93%，全部远超 ≥ 85% 及关键状态机 ≥ 90% 门槛）。
+    - 全量后端回归：`uv run --directory backend --offline pytest -v` → **46 passed (2.11s)**。
+    - 前端回归：`npm --prefix frontend test` → **1 passed**；`npm --prefix frontend run build` → `tsc && vite build` **成功 (330ms)**。
+- **关键标准数值验证基准**：
+  - **Link ID 1–7 与净荷（Tables 7, 18, 24, 26–32）**：核对全部 7 个 Link ID 时隙数、FEC 输出字节、32-bit CRC、$C/(N_0+I_0)$ 门限、Link ID 4 卫星上行 **8.0 ms** 保护时间（对比地面 0.83 ms）以及 Msg 1–4 精确应用数据位宽上限。
+  - **5 级 AIS 保护候选时隙（§ A3-4.5.3, Fig. 16）**：验证 `SI = 235` 下 Rule 1→2→3→4→5 逐级累积至 `≥ 8` 即停止、不越级引入更低规则槽位、不足 8 候选返回重排、多时隙连续块逐槽校验，以及直接消费 Phase 2 `AisFrameMap.to_slot_state_view()` 避开 AIS `UNAVAILABLE` 槽位。
+  - **p-persistent RATDMA（Table 19, Fig. 17）**：验证初始 `RTPS = min(12%, 100/RTCSC)`、逐次未发按 `RTPI = (100 - RTP2)/RTCSC` 递增、外部台站抢占候选槽触发 `RTCSC + RTA < 8` 时在 `[current, RTES]` 内自动补槽、以及末候选槽保底发射。
+  - **MITDMA 链与选择性重传（Tables 20, 23, 31, Figs. 21–22）**：验证 10 块（8192 bits）与 15 块上限分段（超 15 块报错）、Block 0 强制 1-slot RATDMA、全链锁定同一 ASM 信道、步长 `[20, 255]`、最后 3 块（TBC 3/2/1）通告同一 1-slot Msg 5 ACK 槽（Link ID 5 同信道）、丢失 Block 3 & 7 后仅重传 `[0, 3, 7]`（强制含 Block 0）、以及最多 3 次重传上限。
+  - **50+22 限流与 1×/2×/3× 静默期（§ A3-5.3, § A3-6.5.2, Table 21）**：验证单信道 50 新发 slots/min 上限、ASM1/ASM2 独立配额、22 重传 slots/min 独立配额及超 22 slots 放弃选择性重传、以及 5% (`1×`) / 10%–30% (`2×`) / 35% (`3×`) 负载下单发与 MITDMA 链静默时长严格等于 `slots * multiplier` 秒。
+  - **确定性与密集仿真**：相同 `seed` 两次 2 分钟独立仿真逐字段一致；50 艘船 200 条 3-slot ASM 并发仿真在亚秒级完成，正确触发同频碰撞与静默期。
+- **关键工程决策**：
+  - **静默期站级实施与上取整槽位**：依据 § A3-5.3.1 原文（"the ASM station shall wait for a specific time before additional transmission can be scheduled"），`AsmRateController` 对站级下一次调度施加 Mandatory Quiet Time，并以 `math.ceil(quiet_s / SLOT_DURATION_S)` 换算槽数确保完整满足 `slots * multiplier` 秒（同时保留精确 `last_quiet_duration_s` 遥测），避免切换 ASM1/ASM2 绕过静默期。
+  - **多时隙空中重叠建模**：`run_asm_standalone_simulation` 维护 `active_air` 在空多时隙突发列表，确保 2-slot / 3-slot 突发与后续重叠起始突发在 `evaluate_vdes_reception` 中产生真实同频干扰。
+
+---
+
+## 6. 已知限制与建模假设
 
 1. **物理层抽象**：采用时隙级功率、$C/(N_0+I_0)$、同频捕获与 Step/Sigmoid PER 映射，不执行逐采样点调制解调与 Turbo 迭代译码。
 2. **UTC 同步假设**：默认各船载终端具备直接 UTC 同步（±100 µs 内），暂不仿真全网无 GNSS 时的多级信号灯（Semaphore）时钟漂移。
@@ -96,11 +126,11 @@
 
 ---
 
-## 6. 下一阶段（Phase 3）新会话启动检查项
+## 7. 下一阶段（Phase 4）新会话启动检查项
 
-- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 2 实际 Commit Hash 并在 Phase 3 收尾时回填至第 1 节表格。
-- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（36 backend + 1 frontend）。
-- [ ] 阅读 `SPEC.md` 第 2.2 节及 `IMPLEMENT.md` 中 Phase 3 任务与 TDD 测试清单（必要时回查 `Recommendation ITU-R M.2092-2 (022026)...pdf` Annex 3 原文，重点核对 Tables 7, 15–19, 21, 23–28 及 § A3-4.5.3, § A3-4.5.7, § A3-5.3, § A3-6.4–6.5）。
-- [ ] 严格遵循 Red → Green → Refactor，先编写 `backend/tests/test_phase3_asm.py` 覆盖：Link ID 1–7 净荷与 Link ID 4 卫星 8 ms 保护、5 级 AIS 保护候选时隙（SI=235, ≥8 候选）、p-persistent RATDMA（最大初始概率 12%, `RTCSC + RTA ≥ 8`）、MITDMA 最多 15 块同信道链式预约 + 最后 3 块通告 Msg 5 (Link ID 5) ACK + Block 0 强制重发选择性重传（最多 3 次）、单信道 `50 新发 + 22 重传 slots/min` 限流、以及 Table 21 `<10% (1×) / 10–30% (2×) / >30% (3×)` Mandatory Quiet Time。
-- [ ] 复用 Phase 1 产出的 `LINK_ID_SPECS`, `ASM_*` 常量、`SlotStateView`, `ProtocolEngine` ABC 与 `phy.medium.evaluate_vdes_reception`，并无缝兼容 Phase 2 `AisProtocolEngine.get_slot_occupancy_view()` 输出的 AIS1/AIS2 槽位状态视图。
-- [ ] 完成后确保 `vdes_sim.protocols.asm` 覆盖率 ≥ 85%（关键状态机 ≥ 90%），更新 `PROCESS.md` 并执行 `feat(asm): ...` 原子提交。
+- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 3 实际 Commit Hash 并在 Phase 4 收尾时回填至第 1 节与第 5 节。
+- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（46 backend + 1 frontend）。
+- [ ] 阅读 `SPEC.md` 第 2.3 节及 `IMPLEMENT.md` 中 Phase 4 任务与 TDD 测试清单（必要时回查 `Recommendation ITU-R M.2092-2 (022026)...pdf` Annex 4 原文，重点核对 Tables 8, 34, 37–41, 49–51, Figs. 23, 27–30 及 § A4-4.1, § A4-4.7, § A4-4.17–4.22, § A4-4.25–4.26）。
+- [ ] 严格遵循 Red → Green → Refactor，先编写 `backend/tests/test_phase4_vde_ter.py` 覆盖：25 TDMA 帧 × 6 交织信道 × 15 时隙 = 2250 默认 Lower/Upper Leg Slotmap、短消息 `#92`（需 ACK 最多 3 次重传）与 `#93`（广播）、长报文会话 `#90 → #4 (delay≥1) → #74/#75/#76 (最多 14 分片) → #13`（3 帧冗余 ACK/NACK 掩码与连续 3 帧失联中止）、CQI/ACM 同带宽档降升速与重分片（面向 `BaseAcmPolicy` ABC）、单船 1-LC 上限与岸站控制区/区外船间直连、以及 `enable_idle_lc_borrowing` 空闲 LC 借用作 RAC 开关（连续 3 帧空闲释放 + 高并发短消息 PDR 增益）。
+- [ ] 复用 Phase 1 产出的 `LINK_ID_SPECS` (Link ID 11–19)、`VDE_TER_*` 常量、`BaseResourceScheduler` / `BaseAcmPolicy` / `BaseRacBackoffPolicy` / `ProtocolEngine` ABC、`sinr_to_cqi` 与 `evaluate_vdes_reception`，并无缝兼容 Phase 2/3 的 `SlotStateView`（供 § A4-4.21.1 5 级 AIS/ASM 保护选槽使用）。
+- [ ] 完成后确保 `vdes_sim.protocols.vde_ter` 覆盖率 ≥ 85%（关键状态机 ≥ 90%），更新 `PROCESS.md` 并执行 `feat(vde-ter): ...` 原子提交。
