@@ -1,1 +1,75 @@
-"""Package phy (scheduled for implementation per IMPLEMENT.md)."""
+"""Physical layer geometry, antenna/PFD mask, link budgets, capture effect & PER models."""
+
+from vdes_sim.phy.antenna_pfd import (
+    clamp_sat_eirp_to_pfd,
+    max_sat_eirp_dbw,
+    pfd_mask_dbw_m2_4khz,
+    sat_antenna_gain_dbi,
+    ship_antenna_gain_dbi,
+)
+from vdes_sim.phy.geometry import (
+    haversine_distance_km,
+    haversine_distance_matrix_km,
+    haversine_distance_nm,
+    leo_elevation_and_slant_range,
+    leo_max_doppler_hz,
+    leo_slant_range_km,
+    propagation_delay_ms,
+    radio_horizon_km,
+)
+from vdes_sim.phy.link_budget import (
+    FreeSpaceLeoModel,
+    MaritimeTwoRayModel,
+    SatelliteDownlinkBudgetResult,
+    SatelliteUplinkBudgetResult,
+    c_n0_i0_to_sinr,
+    compute_sat_downlink_budget,
+    compute_sat_uplink_budget,
+    compute_terrestrial_rx_power_dbm,
+    cqi_to_sinr_db,
+    fspl_db,
+    sinr_to_c_n0_i0,
+    sinr_to_cqi,
+    terrestrial_path_loss_db,
+)
+from vdes_sim.phy.medium import (
+    AisReceptionResult,
+    VdesReceptionResult,
+    evaluate_ais_reception,
+    evaluate_vdes_reception,
+    per_from_metric,
+)
+
+__all__ = [
+    "AisReceptionResult",
+    "FreeSpaceLeoModel",
+    "MaritimeTwoRayModel",
+    "SatelliteDownlinkBudgetResult",
+    "SatelliteUplinkBudgetResult",
+    "VdesReceptionResult",
+    "c_n0_i0_to_sinr",
+    "clamp_sat_eirp_to_pfd",
+    "compute_sat_downlink_budget",
+    "compute_sat_uplink_budget",
+    "compute_terrestrial_rx_power_dbm",
+    "cqi_to_sinr_db",
+    "evaluate_ais_reception",
+    "evaluate_vdes_reception",
+    "fspl_db",
+    "haversine_distance_km",
+    "haversine_distance_matrix_km",
+    "haversine_distance_nm",
+    "leo_elevation_and_slant_range",
+    "leo_max_doppler_hz",
+    "leo_slant_range_km",
+    "max_sat_eirp_dbw",
+    "per_from_metric",
+    "pfd_mask_dbw_m2_4khz",
+    "propagation_delay_ms",
+    "radio_horizon_km",
+    "sat_antenna_gain_dbi",
+    "ship_antenna_gain_dbi",
+    "sinr_to_c_n0_i0",
+    "sinr_to_cqi",
+    "terrestrial_path_loss_db",
+]
