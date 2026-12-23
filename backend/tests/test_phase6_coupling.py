@@ -350,3 +350,120 @@ class TestUnifiedVdesSimulator:
         assert res.waterfall.captured_frames == [0, 1]
         assert res.waterfall.frame_event_counts == {0: 0, 1: 0}
         assert res.waterfall.events == []
+
+    def test_high_density_open_ocean_ais_goodput_bounded_and_waterfall_untruncated(self) -> None:
+        """Reproduce 500–1500 vessel 450 NM open_ocean_sat anomalies (TDD Red -> Green):
+
+        1. AIS single-collision-domain goodput must strictly stay <= 12.6 kbps (AIS1+AIS2 bound),
+           efficiency attribution components must all be non-negative and sum to the theoretical
+           upper bound, CH 75/76 Msg 27 must be tracked separately, and wide-area multi-cell
+           spatial aggregate goodput must be reported as a separate supplementary metric.
+        2. High-density waterfall must aggregate per (frame, lane, slot, num_slots) without
+           truncating the second half of the frame (slot > 1500 must still contain AIS and
+           VDE-SAT subframe 2 events, with priority-merged status and tx_count / collision_count).
+        """
+        from vdes_sim.scenarios.loader import load_preset_scenario
+
+        base_sat = load_preset_scenario("open_ocean_sat")
+        dense_sat = base_sat.model_copy(
+            update={
+                "duration_frames": 1,
+                "topology": base_sat.topology.model_copy(
+                    update={"num_vessels": 600, "area_radius_nm": 450.0, "max_distance_nm": 450.0}
+                ),
+            }
+        )
+        res = VdesSimulator(dense_sat).run()
+
+        # --- Problem 1 assertions: AIS single-domain bound & conservation ---
+        ais_m = res.subsystems["ais"]
+        ais_bound = res.theoretical_bounds.ais.ideal_throughput_kbps
+        assert ais_bound == pytest.approx(12.6, abs=1e-6)
+        assert 0.0 < ais_m.throughput_kbps <= ais_bound
+
+        # Supplementary wide-area terrestrial spatial aggregate goodput is reported separately
+        assert ais_m.spatial_aggregate_goodput_kbps is not None
+        assert ais_m.spatial_aggregate_goodput_kbps > ais_m.throughput_kbps
+        assert ais_m.spatial_reuse_factor is not None
+        assert ais_m.spatial_reuse_factor >= 1.0
+        assert res.diagnostics.ais_goodput_scope == "satellite_single_receiver"
+        assert res.diagnostics.ais_spatial_aggregate_goodput_kbps == pytest.approx(
+            ais_m.spatial_aggregate_goodput_kbps, rel=1e-4
+        )
+        assert res.diagnostics.ais_msg27_goodput_kbps >= 0.0
+
+        # Efficiency loss attribution: strictly non-negative, efficiency <= 1.0, total conserved
+        attr = res.efficiency_attribution
+        assert 0.0 <= attr.measured_throughput_kbps <= attr.theoretical_upper_bound_kbps
+        assert 0.0 <= attr.efficiency_ratio <= 1.0
+        assert attr.signaling_overhead_kbps >= 0.0
+        assert attr.collision_and_backoff_loss_kbps >= 0.0
+        assert attr.phy_error_and_arq_loss_kbps >= 0.0
+        assert attr.quiet_and_preemption_loss_kbps >= 0.0
+        assert attr.idle_or_underload_gap_kbps >= 0.0
+        attributed_sum = (
+            attr.measured_throughput_kbps
+            + attr.signaling_overhead_kbps
+            + attr.collision_and_backoff_loss_kbps
+            + attr.phy_error_and_arq_loss_kbps
+            + attr.quiet_and_preemption_loss_kbps
+            + attr.idle_or_underload_gap_kbps
+        )
+        assert attributed_sum == pytest.approx(attr.theoretical_upper_bound_kbps, abs=0.01)
+
+        # --- Problem 2 assertions: per-slot waterfall aggregation without tail truncation ---
+        wf = res.waterfall
+        frame0_events = [ev for ev in wf.events if ev.frame == 0]
+        assert wf.frame_raw_event_counts[0] > 4000
+        assert wf.frame_event_counts[0] == len(frame0_events)
+        assert len(frame0_events) < wf.frame_raw_event_counts[0]
+
+        # Must cover full 0..2249 timeline including second half (slot > 1500)
+        ais_late = [ev for ev in frame0_events if ev.lane in ("ais1", "ais2") and ev.slot > 1500]
+        sat_sf2 = [
+            ev
+            for ev in frame0_events
+            if ev.lane in ("vde_sat_ul", "vde_sat_dl") and ev.slot >= 1530
+        ]
+        assert len(ais_late) > 50
+        assert len(sat_sf2) > 0
+
+        # Concurrent slots must record tx_count > 1 and collision_count when colliding
+        assert any(ev.tx_count > 1 for ev in frame0_events)
+        # Keys (frame, lane, slot, num_slots) must be strictly unique after aggregation
+        keys = [(ev.frame, ev.lane, ev.slot, ev.num_slots) for ev in frame0_events]
+        assert len(keys) == len(set(keys))
+
+    def test_wide_area_terrestrial_only_ais_goodput_never_exceeds_single_cell_bound(self) -> None:
+        """Even without a LEO satellite, wide-area 450 NM terrestrial AIS single-cell goodput <= 12.6 kbps."""
+        cfg = ScenarioConfig(
+            id="wide_terr_ais_600",
+            name="Wide Terrestrial AIS 600",
+            mode=SimulationMode.STANDALONE,
+            standalone_subsystem=SubsystemType.AIS,
+            duration_frames=1,
+            seed=2026,
+            topology=TopologyConfig(
+                num_vessels=600,
+                area_radius_nm=450.0,
+                max_distance_nm=450.0,
+                class_a_ratio=1.0,
+                class_b_so_ratio=0.0,
+                class_b_cs_ratio=0.0,
+                speed_min_knots=15.0,
+                speed_max_knots=22.0,
+                shore_stations=[],
+                leo_satellites=[],
+            ),
+            ais=AisConfig(enabled=True, skip_init_listen=True, enable_msg27=False),
+            asm=AsmConfig(enabled=False),
+            vde_ter=VdeTerConfig(enabled=False),
+            vde_sat=VdeSatConfig(enabled=False),
+        )
+        res = VdesSimulator(cfg).run()
+        ais_m = res.subsystems["ais"]
+        assert 0.0 < ais_m.throughput_kbps <= res.theoretical_bounds.ais.ideal_throughput_kbps
+        assert ais_m.spatial_aggregate_goodput_kbps is not None
+        assert ais_m.spatial_aggregate_goodput_kbps > ais_m.throughput_kbps
+        assert res.diagnostics.ais_goodput_scope == "terrestrial_single_cell"
+        assert res.efficiency_attribution.efficiency_ratio <= 1.0

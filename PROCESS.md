@@ -17,7 +17,8 @@
 | **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Completed` | `82 passed` (24.47s, **95% total cov**) | `1 passed` + `build OK` | `coupling/`, `scenarios/`, `sweep/`, `api/` | `4025adb` |
 | **Phase 7** | React + ECharts 交互式可视化工作台 | `Completed` | `82 passed` (6.81s) | `12 passed` + `build OK` | `frontend/src/{api,stores,components,charts,pages}` | `caf8c36` |
 | **Phase 7.1** | 工作台 UI/UX 全面重构与全站中文化 | `Completed` | `82 passed` | `13 passed` + `build OK` | 浅/深双主题、全站中文工程术语、信息架构重构、4 页图表精修与实机验收 | `03a9dec` |
-| **Phase 7.2** | 2250 时隙瀑布图裁剪、亚像素可见性与多帧遥测修复 | `Completed` | `84 passed` | `14 passed` + `build OK` | 后端逐帧独立配额多帧采集、`custom` 左对齐与 `clipRectByRect` 裁剪、最小可见宽度与 z 层级、多帧 UTC 切换器 | `fix(waterfall)` (本次提交) |
+| **Phase 7.2** | 2250 时隙瀑布图裁剪、亚像素可见性与多帧遥测修复 | `Completed` | `84 passed` | `14 passed` + `build OK` | 后端逐帧独立配额多帧采集、`custom` 左对齐与 `clipRectByRect` 裁剪、最小可见宽度与 z 层级、多帧 UTC 切换器 | `2488f07` |
+| **Phase 7.3** | 大规模远洋场景 AIS 吞吐口径统一与 2250 时隙瀑布图按槽聚合修复 | `Completed` | `86 passed` | `15 passed` + `build OK` | 统一 AIS 单碰撞域吞吐口径（星载单接收机 / 地面单小区）与 CH 75/76 单列统计、补全广域空间复用指标、修复 VDE-SAT 上行重计、瀑布图无损按 `(frame, lane, slot, num_slots)` 聚合与前端 Tooltip/副标题适配 | `fix(sim)` (本次提交) |
 
 ---
 
@@ -246,6 +247,23 @@
   - 前端新增 `SlotWaterfallChart` 左对齐、最小宽度、绘图区裁剪、z 层级与多帧/多于 5 帧切换 TDD 用例，`npm --prefix frontend test` → **14 passed**，`npm --prefix frontend run build` → **成功**；
   - 实机浏览器运行「远洋开阔海域卫星覆盖（3 分钟 / 6750 时隙）」单次仿真，截图确认时隙 0 零溢出、全览态 1-slot 绿色与红/蓝事件清晰可见、第 0/1/2 帧（1380 / 1307 / 1297 条事件）切换顺畅、缩放裁剪干净。
 
+### 9.3 Phase 7.3 大规模远洋场景 AIS 吞吐统计口径统一与瀑布图按槽聚合专项修复记录
+
+- **问题 1（1500 艘船 / 450 NM 远洋场景 AIS 实测 33.74 kbps 反超 12.6 kbps 理论上限）**：
+  - **根因确认**：(1) 每条 AIS1/2 突发已用 `any_decoded` 按发端去重，不存在被 $K$ 艘邻船接收重复计 $K\times 168$ bit 的 Bug；(2) 核心根因是将 450 NM 广域内上百个互不干扰的地面 VHF 局部小区的空间复用成功突发全部累加（~33.31 kbps），再拿该广域多小区总和直接去对比单碰撞域理论上限 `12.6 kbps`；(3) CH 75/76（Msg 27，96 bit，~0.43 kbps）也被混入 AIS 总吞吐，而理论上限仅含 AIS 1/2 两信道（`33.31 + 0.43 = 33.74 kbps`）；(4) 含 LEO 卫星且无岸站的远洋场景下，AIS 1/2 原按船间地面多小区接收累计而未按星载单接收机碰撞域统计。同时顺带修复了 VDE-SAT 上行将 `#20` 资源请求与已计入 `ul_payload_bytes_delivered` 的 `ul_dc` 分片重复累加的隐患。
+  - **修复方案**：
+    - `backend/src/vdes_sim/coupling/simulator.py` 明确区分**单碰撞域有效吞吐**（`subsystems["ais"].throughput_kbps`，恒满足 `<= 12.6 kbps`）与**广域空间复用总吞吐**（`spatial_aggregate_goodput_kbps` 及 `spatial_reuse_factor`）：远洋无岸站卫星场景按星载单接收机碰撞域评估 AIS 1/2（每槽每信道至多解码 1 条突发），海岸/港口/纯地面场景按节点均值单 VHF 小区碰撞域统计（对 ASM 同步统一）；
+    - 将 CH 75/76（Msg 27）从 AIS 1/2 吞吐与 `rx_decoded` 中拆出，单列 `ais_msg27_rx_decoded` 与 `ais_msg27_goodput_kbps`，确保分子分母信道集合严格对齐 AIS 1 + AIS 2；
+    - 效率折损归因 6 项严格非负、利用率恒 `<= 100%` 且总和精确守恒等于 `theoretical_upper_bound_kbps`；同步更新 Markdown 报告导出器与前端双轨明细卡/协议诊断卡展示补充空间复用指标。
+- **问题 2（1500 艘船高并发下 2250 时隙瀑布图约在 slot 700 处硬截断）**：
+  - **根因确认**：`VdesSimulator` 原按每帧上限 4000 条直接向列表追加原始射频事件，1500 艘船单帧产生 ~13,700 条原始事件，导致 `slot ≈ 700` 即耗尽配额、`slot 700–2249`（含 VDE-SAT 子帧 1/2）全部丢失。
+  - **修复方案**：
+    - 后端引入 `_WaterfallAggregator`，改为按 `(frame, lane, slot, num_slots)` 无损聚合每帧全部 `0–2249` 时隙单元，严禁按时间先后头截断；状态严格按优先级归并（`self_interference > preempted > collision > retransmit > signaling > quiet > success`），并记录 `tx_count`、`collision_count`、`preempted_count`、最差/均值 `sinr_db` / `sinr_avg_db` 以及每帧 `frame_raw_event_counts`；显式传入紧配额时改为全帧均匀分层采样而非截断尾部；
+    - 前端 `SlotWaterfallChart.tsx` 适配聚合字段：当 `tx_count > 1` 时在 Tooltip 中展示并发发射数、冲突数、抢占数及最差/均值 SINR；副标题精确展示“全帧 0–2249 完整统计 · 聚合时隙单元数 / 原始射频事件总数”。
+- **验证结果**：
+  - 严格 TDD 新增后端高密远洋（600 船 450 NM 耦合与纯地面）与前端聚合 Tooltip/副标题用例；`uv run --directory backend pytest -v` → **86 passed**，`npm --prefix frontend test` → **15 passed**，`npm --prefix frontend run build` → **成功**；
+  - 实机浏览器在 `open_ocean_sat` 切换为 **1500 艘船 / 3 分钟 / 450 NM / 全栈耦合** 运行完整仿真（耗时 ~22 s）：AIS 实测 `2.42 / 12.6 kbps`（利用率 `19.2%`，广域空间复用总吞吐单列 `33.31 kbps / 13.8×`，Msg 27 单列 `0.43 kbps`），VDE-SAT `2.85 / 76.5 kbps`，效率折损归因 6 项非负且精确守恒 `89.09 kbps`；瀑布图第 0/1/2 帧分别展示 `4,918 / 13,718`、`4,205 / 13,389`、`4,125 / 13,216` 个聚合单元/原始事件，从 `0` 至 `2249` 全帧连续覆盖，VDE-SAT 3 个子帧清晰完整，悬停高密槽位准确展示并发发射与冲突计数。
+
 ---
 
 ## 10. 已知限制与建模假设
@@ -256,6 +274,9 @@
 4. **地面海面传播模型**：默认 `maritime_two_ray` 采用 FSPL 与两径海面反射渐近线切换叠加超视距绕射衰减（`0.6 dB/km` beyond $d_{\text{RLOS}}$），用于代表典型 20–50 NM 海上 VHF 传播特征；已支持通过 `log_normal_shadowing` 叠加对数正态阴影衰落。
 5. **AIS 转向插报抽象**：当前 Class A / Class B SO 在 `DynamicReportingController` 触发转向（>5° vs 30 s 均值、>20 s 恢复）后立即缩短有效上报间隔并由 `SotdmaController` 重排发射节拍。
 6. **作业存储**：当前 `JobManager` 采用进程内线程安全内存字典存储任务与结果，适合单机本地工程工作台；若未来部署多实例分布式后端可平滑替换为 Redis/SQLite 存储。
+7. **广域多小区 AIS/ASM 单碰撞域归一化口径**：
+   - 在含 LEO 卫星且无岸站的远洋场景（如 `open_ocean_sat`）下，AIS 1/2 主有效吞吐与信道负载按星载单接收机碰撞域评估（每槽每信道至多解码 1 条突发，与 `12.6 kbps` 双信道理论上限同口径），同时保留地面船间接收用于维护本地 `AisFrameMap` 并单独输出广域空间复用总吞吐（`spatial_aggregate_goodput_kbps`）与等效空间复用因子（`spatial_reuse_factor`）；
+   - 在有岸站或纯地面多小区场景下，AIS 1/2 与 ASM 主有效吞吐采用全网节点平均单 VHF 小区碰撞域口径（每节点每槽每信道至多计入 1 条成功突发），从物理与数学上严格保证实测不超过单碰撞域理论上限；CH 75/76（Msg 27）单列统计（`ais_msg27_rx_decoded` / `ais_msg27_goodput_kbps`），不混入 AIS 1/2 分子。
 
 ---
 

@@ -321,8 +321,9 @@
    $$R_{\text{max,ideal}} = \frac{N_{\text{data\_slots/frame}} \times B_{\text{payload\_net/burst}} \times 8}{N_{\text{slots/burst}} \times 60\text{ s}}\quad [\text{bit/s}]$$
    其中 $B_{\text{payload\_net/burst}}$ 扣除物理层保护时间、同步字、CRC、以及链路层分片协议头（如 VDE-TER 14 B、VDE-SAT 15 B、ASM 报头）。
 2. **各子系统典型理论上限基准**：
-   - **AIS（2 信道 = 4500 slots/min）**：
-     - 理想无碰撞满载总吞吐：$4500 \text{ slots/min} \times 168\text{ bit} / 60\text{ s} = 12.6\text{ kbps}$（双信道总净比特率）；
+   - **AIS（2 信道 = 4500 slots/min，单碰撞域口径）**：
+     - 理想无碰撞满载总吞吐：$4500 \text{ slots/min} \times 168\text{ bit} / 60\text{ s} = 12.6\text{ kbps}$（AIS 1 + AIS 2 双信道单碰撞域总净比特率，不含 CH 75/76 长距 Msg 27）；
+     - **双轨对比口径对齐规则**：仿真主指标 `throughput_kbps` 严格采用与 `12.6 kbps` 同口径的**单碰撞域有效吞吐**——在含 LEO 卫星且无岸站的远洋场景（如 `open_ocean_sat`）下按**星载单接收机碰撞域**统计 AIS 1/2 解码吞吐（每槽每信道至多解码 1 条突发）；在有岸站或纯地面场景下按**单地面 VHF 局部小区均值**统计（每节点每槽每信道至多计入 1 条成功突发），从数学上恒满足 $R_{\text{sim,AIS}} \le 12.6\text{ kbps}$。广域多小区带来的船间空间复用总吞吐单列为 `spatial_aggregate_goodput_kbps`（及等效空间复用因子 `spatial_reuse_factor`），CH 75/76 Msg 27 吞吐单列为 `ais_msg27_goodput_kbps`，不与单小区 `12.6 kbps` 上限混比；
      - 单一上报间隔 $\text{RI}$ 下的理论最大无复用船只数：$U_{\text{max,AIS}} = \lfloor 4500 / (60/\text{RI}) \rfloor = 75 \times \text{RI}$ 艘（如全 10 s 报间隔理论上限 750 艘，50% 负载 SLA 对应 375 艘；全 2 s 报间隔上限 150 艘，50% 负载对应 75 艘）；
      - RATDMA 随机接入竞争信道吞吐上限受 Slotted ALOHA 极限 $1/e \approx 36.79\%$ 制约（单船另受 20 slots/min 上限）。
    - **ASM（ASM1 + ASM2 = 4500 slots/min）**：

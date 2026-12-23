@@ -174,7 +174,12 @@ export function DiagnosticsCharts({ diagnostics, theme = "light" }: DiagnosticsC
         {statCard(
           "AIS 意定复用 / Class B 拥塞帧",
           `${diagnostics.ais_intentional_reuse_count} 次 / ${diagnostics.ais_class_b_so_congested_frames} 帧`,
-          "120 NM 规则复用与 Class B SO 降频统计",
+          diagnostics.ais_spatial_aggregate_goodput_kbps !== undefined &&
+            diagnostics.ais_spatial_aggregate_goodput_kbps > 0
+            ? `广域复用 ${diagnostics.ais_spatial_aggregate_goodput_kbps.toFixed(2)} kbps (${(
+                diagnostics.ais_spatial_reuse_factor ?? 1
+              ).toFixed(1)}×) · Msg 27 ${(diagnostics.ais_msg27_goodput_kbps ?? 0).toFixed(2)} kbps`
+            : "120 NM 规则复用与 Class B SO 降频统计",
           diagnostics.ais_class_b_so_congested_frames > 0
         )}
         {statCard(

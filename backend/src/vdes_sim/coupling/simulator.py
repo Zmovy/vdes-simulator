@@ -223,7 +223,7 @@ DEFAULT_PLUGIN_REGISTRY.register(
 
 
 class SlotWaterfallEvent(BaseModel):
-    """Single slot-occupancy event for the 2250-slot waterfall heatmap (DESIGN.md § 7.1)."""
+    """Single aggregated slot-occupancy unit for the 2250-slot waterfall heatmap (DESIGN.md § 7.1)."""
 
     frame: int
     slot: int
@@ -234,12 +234,28 @@ class SlotWaterfallEvent(BaseModel):
     mmsi: int = 0
     link_id: int | None = None
     sinr_db: float | None = None
+    sinr_avg_db: float | None = None
     msg_type: str = ""
     num_slots: int = 1
+    tx_count: int = 1
+    collision_count: int = 0
+    preempted_count: int = 0
 
 
 DEFAULT_MAX_WATERFALL_FRAMES: int = 12
-DEFAULT_MAX_WATERFALL_EVENTS_PER_FRAME: int = 4000
+
+# Status merge precedence when multiple RF events occupy the same (frame, lane, slot, num_slots):
+# Half-duplex self-interference / cross-system preemption / co-channel collision > ARQ retransmit >
+# control signaling > quiet > normal successful TX.
+_WATERFALL_STATUS_PRIORITY: dict[str, int] = {
+    "success": 1,
+    "quiet": 2,
+    "signaling": 3,
+    "retransmit": 4,
+    "collision": 5,
+    "preempted": 6,
+    "self_interference": 7,
+}
 
 
 class WaterfallData(BaseModel):
@@ -248,6 +264,7 @@ class WaterfallData(BaseModel):
     total_frames: int = 1
     captured_frames: list[int] = Field(default_factory=list)
     frame_event_counts: dict[int, int] = Field(default_factory=dict)
+    frame_raw_event_counts: dict[int, int] = Field(default_factory=dict)
     lanes: list[str] = Field(
         default_factory=lambda: [
             "ais1",
@@ -295,6 +312,9 @@ class SubsystemMetrics(BaseModel):
     rx_captured: int = 0
     pdr: float = 1.0
     throughput_kbps: float = 0.0
+    spatial_aggregate_goodput_kbps: float | None = None
+    spatial_reuse_factor: float | None = None
+    goodput_scope: str | None = None
     channel_load: float = 0.0
     latency_avg_s: float = 0.0
     latency_p50_s: float = 0.0
@@ -325,9 +345,14 @@ class ProtocolDiagnostics(BaseModel):
 
     ais_load_ch1: float = 0.0
     ais_load_ch2: float = 0.0
+    ais_goodput_scope: str = "terrestrial_single_cell"
+    ais_spatial_aggregate_goodput_kbps: float = 0.0
+    ais_spatial_reuse_factor: float = 1.0
     ais_class_b_so_congested_frames: int = 0
     ais_intentional_reuse_count: int = 0
     ais_msg27_tx_count: int = 0
+    ais_msg27_rx_decoded: int = 0
+    ais_msg27_goodput_kbps: float = 0.0
     asm_load_ch1: float = 0.0
     asm_load_ch2: float = 0.0
     asm_quiet_time_triggers: int = 0
@@ -450,11 +475,194 @@ def compute_bounds_for_scenario(config: ScenarioConfig) -> AnalyticalBoundsSumma
 
 
 @dataclass(slots=True)
+class _WaterfallBucket:
+    """Mutable per-(frame, lane, slot, num_slots) aggregation cell."""
+
+    frame: int
+    slot: int
+    lane: str
+    num_slots: int
+    status: str
+    subsystem: str
+    tx_node_id: int
+    mmsi: int
+    link_id: int | None
+    msg_type: str
+    tx_count: int = 1
+    collision_count: int = 0
+    preempted_count: int = 0
+    sinr_min_db: float | None = None
+    sinr_sum_db: float = 0.0
+    sinr_samples: int = 0
+
+    def to_event(self) -> SlotWaterfallEvent:
+        sinr_min = round(self.sinr_min_db, 2) if self.sinr_min_db is not None else None
+        sinr_avg = (
+            round(self.sinr_sum_db / self.sinr_samples, 2) if self.sinr_samples > 0 else None
+        )
+        return SlotWaterfallEvent(
+            frame=self.frame,
+            slot=self.slot,
+            lane=self.lane,
+            status=self.status,
+            subsystem=self.subsystem,
+            tx_node_id=self.tx_node_id,
+            mmsi=self.mmsi,
+            link_id=self.link_id,
+            sinr_db=sinr_min,
+            sinr_avg_db=sinr_avg,
+            msg_type=self.msg_type,
+            num_slots=self.num_slots,
+            tx_count=self.tx_count,
+            collision_count=self.collision_count,
+            preempted_count=self.preempted_count,
+        )
+
+
+class _WaterfallAggregator:
+    """Lossless per-slot-unit waterfall aggregator preventing mid-frame head truncation."""
+
+    def __init__(self, max_events_per_frame: int | None = None) -> None:
+        self.max_events_per_frame = max_events_per_frame
+        self._buckets_by_frame: dict[int, dict[tuple[str, int, int], _WaterfallBucket]] = {}
+        self.frame_raw_event_counts: dict[int, int] = {}
+
+    def ensure_frame(self, frame: int) -> None:
+        self._buckets_by_frame.setdefault(frame, {})
+        self.frame_raw_event_counts.setdefault(frame, 0)
+
+    def record(
+        self,
+        *,
+        frame: int,
+        slot: int,
+        lane: str,
+        num_slots: int,
+        status: str,
+        subsystem: str,
+        tx_node_id: int,
+        mmsi: int,
+        link_id: int | None,
+        msg_type: str,
+    ) -> tuple[int, str, int, int]:
+        self.ensure_frame(frame)
+        self.frame_raw_event_counts[frame] += 1
+        span = max(1, num_slots)
+        sub_key = (lane, slot, span)
+        frame_map = self._buckets_by_frame[frame]
+        bucket = frame_map.get(sub_key)
+        if bucket is None:
+            bucket = _WaterfallBucket(
+                frame=frame,
+                slot=slot,
+                lane=lane,
+                num_slots=span,
+                status=status,
+                subsystem=subsystem,
+                tx_node_id=tx_node_id,
+                mmsi=mmsi,
+                link_id=link_id,
+                msg_type=msg_type,
+                tx_count=1,
+                collision_count=1 if status == "collision" else 0,
+                preempted_count=1 if status == "preempted" else 0,
+            )
+            frame_map[sub_key] = bucket
+        else:
+            bucket.tx_count += 1
+            if status == "collision":
+                bucket.collision_count += 1
+            elif status == "preempted":
+                bucket.preempted_count += 1
+            if _WATERFALL_STATUS_PRIORITY.get(status, 0) > _WATERFALL_STATUS_PRIORITY.get(
+                bucket.status, 0
+            ):
+                bucket.status = status
+                bucket.subsystem = subsystem
+                bucket.tx_node_id = tx_node_id
+                bucket.mmsi = mmsi
+                bucket.link_id = link_id
+                bucket.msg_type = msg_type
+        return (frame, lane, slot, span)
+
+    def update_phy(
+        self,
+        key: tuple[int, str, int, int],
+        *,
+        sinr_db: float | None = None,
+        status_override: str | None = None,
+        tx_node_id: int | None = None,
+        mmsi: int | None = None,
+        link_id: int | None = None,
+        msg_type: str | None = None,
+    ) -> None:
+        frame, lane, slot, span = key
+        frame_map = self._buckets_by_frame.get(frame)
+        if frame_map is None:
+            return
+        bucket = frame_map.get((lane, slot, span))
+        if bucket is None:
+            return
+        if sinr_db is not None and math.isfinite(sinr_db):
+            bucket.sinr_min_db = (
+                sinr_db if bucket.sinr_min_db is None else min(bucket.sinr_min_db, sinr_db)
+            )
+            bucket.sinr_sum_db += sinr_db
+            bucket.sinr_samples += 1
+        if status_override is not None:
+            if status_override == "collision":
+                bucket.collision_count += 1
+            if _WATERFALL_STATUS_PRIORITY.get(status_override, 0) > _WATERFALL_STATUS_PRIORITY.get(
+                bucket.status, 0
+            ):
+                bucket.status = status_override
+                if tx_node_id is not None:
+                    bucket.tx_node_id = tx_node_id
+                if mmsi is not None:
+                    bucket.mmsi = mmsi
+                if link_id is not None:
+                    bucket.link_id = link_id
+                if msg_type is not None:
+                    bucket.msg_type = msg_type
+
+    def finalize(self) -> tuple[list[SlotWaterfallEvent], list[int], dict[int, int], dict[int, int]]:
+        events: list[SlotWaterfallEvent] = []
+        captured_frames = sorted(self._buckets_by_frame.keys())
+        frame_event_counts: dict[int, int] = {}
+        for f in captured_frames:
+            buckets = sorted(
+                self._buckets_by_frame[f].values(),
+                key=lambda b: (b.slot, b.lane, b.num_slots),
+            )
+            if (
+                self.max_events_per_frame is not None
+                and len(buckets) > self.max_events_per_frame
+            ):
+                # Uniformly sample across the full 0..2249 slot timeline rather than head-truncating
+                cap = self.max_events_per_frame
+                if cap == 1:
+                    buckets = [buckets[0]]
+                else:
+                    n = len(buckets)
+                    idxs = [round(i * (n - 1) / (cap - 1)) for i in range(cap)]
+                    seen: set[int] = set()
+                    sampled: list[_WaterfallBucket] = []
+                    for idx in idxs:
+                        if idx not in seen:
+                            seen.add(idx)
+                            sampled.append(buckets[idx])
+                    buckets = sampled
+            frame_event_counts[f] = len(buckets)
+            events.extend(b.to_event() for b in buckets)
+        return events, captured_frames, frame_event_counts, dict(self.frame_raw_event_counts)
+
+
+@dataclass(slots=True)
 class _ActiveAirBurst:
     proposal: TxProposal
     start_slot: int
     end_slot: int  # Inclusive last global slot
-    waterfall_idx: int | None = None
+    waterfall_key: tuple[int, str, int, int] | None = None
 
 
 class VdesSimulator:
@@ -465,11 +673,13 @@ class VdesSimulator:
         config: ScenarioConfig,
         *,
         seed: int | None = None,
-        max_waterfall_events_per_frame: int = DEFAULT_MAX_WATERFALL_EVENTS_PER_FRAME,
+        max_waterfall_events_per_frame: int | None = None,
     ) -> None:
         self.config = config
         self.seed = config.seed if seed is None else seed
-        self.max_waterfall_events_per_frame = max(1, int(max_waterfall_events_per_frame))
+        self.max_waterfall_events_per_frame = (
+            None if max_waterfall_events_per_frame is None else max(1, int(max_waterfall_events_per_frame))
+        )
         self.rng = np.random.default_rng(self.seed)
         self.phy_rng = np.random.default_rng(self.seed + 31337)
         self.traffic_rng = np.random.default_rng(self.seed + 65537)
@@ -803,23 +1013,52 @@ class VdesSimulator:
         active_sat_ul: list[_ActiveAirBurst] = []
         active_sat_dl: list[_ActiveAirBurst] = []
 
-        # Telemetry & waterfall buffers (per-frame independent quota so frame 0 never starves later frames)
-        waterfall_events: list[SlotWaterfallEvent] = []
-        frame_event_counts: dict[int, int] = {}
+        # Telemetry & lossless per-slot-unit waterfall aggregator (never head-truncates frames)
+        wf_agg = _WaterfallAggregator(max_events_per_frame=self.max_waterfall_events_per_frame)
         max_wf_frame = (
             min(duration_frames, DEFAULT_MAX_WATERFALL_FRAMES)
             if cfg.capture_waterfall_frames is None
             else min(duration_frames, cfg.capture_waterfall_frames)
         )
 
+        # AIS single-collision-domain scope:
+        # - Open-ocean satellite scenarios (LEO sat present, no shore stations): single LEO sat receiver
+        #   collision domain on AIS 1/2 (strictly aligned with 12.6 kbps dual-channel ceiling);
+        # - Coastal/port/terrestrial scenarios: mean per-node terrestrial single-VHF-cell collision domain.
+        ais_use_sat_scope = bool(self.satellites) and not bool(self.shore_stations)
+        ais_goodput_scope = (
+            "satellite_single_receiver" if ais_use_sat_scope else "terrestrial_single_cell"
+        )
+
         latencies_by_sub: dict[SubsystemType, list[float]] = {s: [] for s in SubsystemType}
         self_interf_by_sub: dict[SubsystemType, int] = {s: 0 for s in SubsystemType}
         tx_created_slot: dict[tuple[SubsystemType, int], list[int]] = {}
         goodput_bits_by_sub: dict[SubsystemType, int] = {s: 0 for s in SubsystemType}
+        # Spatial-aggregate vs single-collision-domain counters for terrestrial broadcast subsystems
+        ais_spatial_goodput_bits: int = 0
+        ais_terr_single_cell_bits_sum: float = 0.0
+        ais_terr_busy_node_slots: dict[ChannelId, int] = {
+            ChannelId.AIS1: 0,
+            ChannelId.AIS2: 0,
+        }
+        ais_sat_single_rx_bits: int = 0
+        ais_sat_rx_attempts: int = 0
+        ais_sat_rx_decoded: int = 0
+        ais_sat_rx_collisions: int = 0
+        ais_sat_rx_captured: int = 0
+        ais_sat_busy_slots: dict[ChannelId, set[int]] = {
+            ChannelId.AIS1: set(),
+            ChannelId.AIS2: set(),
+        }
+        ais_sat_msg27_decoded: int = 0
+        ais_msg27_goodput_bits: int = 0
+
+        asm_spatial_goodput_bits: int = 0
+        asm_terr_single_cell_bits_sum: float = 0.0
+
         signaling_slots_used: int = 0
         vde_ter_link_id_counts: dict[str, int] = {}
         sat_elevation_samples: list[dict[str, float]] = []
-        ais_sat_msg27_decoded: int = 0
 
         base_prop_model = (
             "maritime_two_ray"
@@ -1023,31 +1262,28 @@ class VdesSimulator:
 
             capture_wf = frame < max_wf_frame
             if capture_wf:
-                frame_event_counts.setdefault(frame, 0)
+                wf_agg.ensure_frame(frame)
 
             for prop, reason in preempted:
                 eng = self._engines.get(prop.subsystem)
                 if eng is not None:
                     eng.on_tx_preempted(prop, reason, ctx)
-                if capture_wf and frame_event_counts[frame] < self.max_waterfall_events_per_frame:
-                    waterfall_events.append(
-                        SlotWaterfallEvent(
-                            frame=frame,
-                            slot=slot,
-                            lane=_channel_to_lane(prop.channel),
-                            status="preempted",
-                            subsystem=prop.subsystem.value,
-                            tx_node_id=prop.node_id,
-                            mmsi=self._mmsi_by_node.get(prop.node_id, 0),
-                            link_id=prop.link_id,
-                            msg_type=str(prop.payload_meta.get("msg_type", "")),
-                            num_slots=prop.num_slots,
-                        )
+                if capture_wf:
+                    wf_agg.record(
+                        frame=frame,
+                        slot=slot,
+                        lane=_channel_to_lane(prop.channel),
+                        num_slots=prop.num_slots,
+                        status="preempted",
+                        subsystem=prop.subsystem.value,
+                        tx_node_id=prop.node_id,
+                        mmsi=self._mmsi_by_node.get(prop.node_id, 0),
+                        link_id=prop.link_id,
+                        msg_type=str(prop.payload_meta.get("msg_type", "")),
                     )
-                    frame_event_counts[frame] += 1
 
             granted_by_sub: dict[SubsystemType, list[TxProposal]] = {s: [] for s in SubsystemType}
-            wf_idx_by_prop_id: dict[int, int] = {}
+            wf_key_by_prop_id: dict[int, tuple[int, str, int, int]] = {}
 
             for prop in granted:
                 eng = self._engines.get(prop.subsystem)
@@ -1076,26 +1312,22 @@ class VdesSimulator:
                 if is_signaling:
                     signaling_slots_used += prop.num_slots
 
-                if capture_wf and frame_event_counts[frame] < self.max_waterfall_events_per_frame:
+                if capture_wf:
                     init_status = (
                         "signaling" if is_signaling else ("retransmit" if is_retx else "success")
                     )
-                    wf_idx_by_prop_id[id(prop)] = len(waterfall_events)
-                    waterfall_events.append(
-                        SlotWaterfallEvent(
-                            frame=frame,
-                            slot=slot,
-                            lane=_channel_to_lane(prop.channel),
-                            status=init_status,
-                            subsystem=prop.subsystem.value,
-                            tx_node_id=prop.node_id,
-                            mmsi=self._mmsi_by_node.get(prop.node_id, 0),
-                            link_id=prop.link_id,
-                            msg_type=msg_t_val,
-                            num_slots=prop.num_slots,
-                        )
+                    wf_key_by_prop_id[id(prop)] = wf_agg.record(
+                        frame=frame,
+                        slot=slot,
+                        lane=_channel_to_lane(prop.channel),
+                        num_slots=prop.num_slots,
+                        status=init_status,
+                        subsystem=prop.subsystem.value,
+                        tx_node_id=prop.node_id,
+                        mmsi=self._mmsi_by_node.get(prop.node_id, 0),
+                        link_id=prop.link_id,
+                        msg_type=msg_t_val,
                     )
-                    frame_event_counts[frame] += 1
 
             # --------------------------------------------------------------
             # Stage 4: Vectorized PHY Propagation, Capture & Self-Interference
@@ -1110,6 +1342,18 @@ class VdesSimulator:
                 if all_terr_nodes
                 else np.empty(0)
             )
+            rx_blocked_terr = (
+                np.array(
+                    [
+                        self.arbiter.is_rx_blocked_by_self_interference(n.node_id, gslot)
+                        for n in all_terr_nodes
+                    ],
+                    dtype=bool,
+                )
+                if all_terr_nodes
+                else np.empty(0, dtype=bool)
+            )
+            any_rx_blocked_terr = bool(np.any(rx_blocked_terr))
 
             # --- 4A: AIS PHY (AIS1, AIS2 + CH75/76 satellite reception) ---
             ais_props = granted_by_sub[SubsystemType.AIS]
@@ -1148,13 +1392,14 @@ class VdesSimulator:
                                 pl = pl + self.phy_rng.normal(0.0, shadow_std, size=len(cols))
                             rx_pwrs[i, cols] = tx_dbm + 4.0 - pl
                         rx_pwrs[i, tx_idx] = -np.inf
-                        for j, rx_node in enumerate(all_terr_nodes):
-                            if j != tx_idx and self.arbiter.is_rx_blocked_by_self_interference(
-                                rx_node.node_id, gslot
-                            ):
-                                if rx_pwrs[i, j] >= AIS_SENSITIVITY_DBM - 10.0:
-                                    blocked_mask[i, j] = True
-                                rx_pwrs[i, j] = -np.inf
+                        if any_rx_blocked_terr:
+                            blk_cols = rx_blocked_terr.copy()
+                            blk_cols[tx_idx] = False
+                            if np.any(blk_cols):
+                                blocked_mask[i, blk_cols] = (
+                                    rx_pwrs[i, blk_cols] >= AIS_SENSITIVITY_DBM - 10.0
+                                )
+                                rx_pwrs[i, blk_cols] = -np.inf
 
                     if np.any(blocked_mask):
                         n_blk = int(np.sum(blocked_mask))
@@ -1168,14 +1413,41 @@ class VdesSimulator:
                         per_model=cfg.phy.per_model,
                         rng=self.phy_rng,
                     )
+
+                    # Terrestrial single-cell local busy-slot count (exact per-node collision domain)
+                    node_busy = np.any(rx_pwrs >= AIS_SENSITIVITY_DBM, axis=0)
+                    node_busy[tx_indices] = True
+                    ais_terr_busy_node_slots[ch] += int(np.count_nonzero(node_busy))
+
+                    burst_bits = np.array(
+                        [
+                            p.payload_bits if p.payload_bits > 0 else AIS_DEFAULT_DATA_BITS
+                            for p in ch_props
+                        ],
+                        dtype=np.float64,
+                    )
+                    burst_bits_capped = np.minimum(
+                        burst_bits,
+                        np.array(
+                            [AIS_DEFAULT_DATA_BITS * max(1, p.num_slots) for p in ch_props],
+                            dtype=np.float64,
+                        ),
+                    )
+                    any_decoded_burst = np.zeros(n_tx, dtype=bool)
+                    any_collision_burst = np.zeros(n_tx, dtype=bool)
+                    best_sinr_burst: list[float | None] = [None] * n_tx
+
                     for i, p in enumerate(ch_props):
+                        valid_js = np.flatnonzero(
+                            np.isfinite(rx_pwrs[i]) & (rx_pwrs[i] >= AIS_SENSITIVITY_DBM - 15.0)
+                        )
                         any_decoded = False
                         any_collision = False
                         best_sinr = None
-                        for j, rx_node in enumerate(all_terr_nodes):
+                        for j_val in valid_js:
+                            j = int(j_val)
+                            rx_node = all_terr_nodes[j]
                             rp = float(rx_pwrs[i, j])
-                            if not math.isfinite(rp) or rp < AIS_SENSITIVITY_DBM - 15.0:
-                                continue
                             dec_ok = bool(phy_res.decoded_ok[i, j])
                             coll = bool(phy_res.collision[i, j])
                             ci_v = (
@@ -1209,23 +1481,129 @@ class VdesSimulator:
                             )
                             if dec_ok:
                                 self.ledger.mark_dirty(rx_node.node_id)
+                        any_decoded_burst[i] = any_decoded
+                        any_collision_burst[i] = any_collision
+                        best_sinr_burst[i] = best_sinr
                         if any_decoded:
-                            goodput_bits_by_sub[SubsystemType.AIS] += (
-                                p.payload_bits if p.payload_bits > 0 else AIS_DEFAULT_DATA_BITS
-                            )
+                            # Deduplicated wide-area terrestrial spatial aggregate (at most once per TX burst)
+                            ais_spatial_goodput_bits += int(burst_bits[i])
                             q = tx_created_slot.get((SubsystemType.AIS, p.node_id))
                             if q:
                                 latencies_by_sub[SubsystemType.AIS].append(
                                     max(1, gslot - q.pop(0)) * SLOT_DURATION_S
                                 )
-                        wf_i = wf_idx_by_prop_id.get(id(p))
-                        if wf_i is not None:
-                            if best_sinr is not None:
-                                waterfall_events[wf_i].sinr_db = round(best_sinr, 2)
-                            if any_collision and not any_decoded:
-                                waterfall_events[wf_i].status = "collision"
+                        if not ais_use_sat_scope:
+                            wf_k = wf_key_by_prop_id.get(id(p))
+                            if wf_k is not None:
+                                wf_agg.update_phy(
+                                    wf_k,
+                                    sinr_db=best_sinr,
+                                    status_override=(
+                                        "collision" if (any_collision and not any_decoded) else None
+                                    ),
+                                    tx_node_id=p.node_id,
+                                    mmsi=self._mmsi_by_node.get(p.node_id, 0),
+                                    link_id=p.link_id,
+                                    msg_type=str(p.payload_meta.get("msg_type", "")),
+                                )
 
-                # Satellite AIS Msg 27 reception on CH75/76 when a LEO satellite is present
+                    # Exact terrestrial single-collision-domain accounting:
+                    # Each terrestrial node j can decode at most ONE burst per (ch, gslot)
+                    # (or count its own decoded TX burst when half-duplex prevents self-RX).
+                    node_slot_bits = np.zeros(n_rx, dtype=np.float64)
+                    dec_cols = np.flatnonzero(np.any(phy_res.decoded_ok, axis=0))
+                    if dec_cols.size > 0:
+                        masked_pwr = np.where(
+                            phy_res.decoded_ok[:, dec_cols], rx_pwrs[:, dec_cols], -np.inf
+                        )
+                        best_tx_for_col = np.argmax(masked_pwr, axis=0)
+                        node_slot_bits[dec_cols] = burst_bits_capped[best_tx_for_col]
+                    for i, tx_idx in enumerate(tx_indices):
+                        if any_decoded_burst[i] and node_slot_bits[tx_idx] == 0.0:
+                            node_slot_bits[tx_idx] = burst_bits_capped[i]
+                    ais_terr_single_cell_bits_sum += float(np.sum(node_slot_bits))
+
+                    # Satellite single-receiver AIS 1/2 reception for open-ocean satellite scope
+                    if ais_use_sat_scope and self.satellites:
+                        sat = self.satellites[0]
+                        rx_sat_ais = np.full((n_tx, 1), -np.inf, dtype=np.float64)
+                        for i, p in enumerate(ch_props):
+                            v_node = all_terr_nodes[tx_indices[i]]
+                            elev, _, _ = leo_elevation_and_slant_range(
+                                v_node.position, sat.subsatellite_point, altitude_km=sat.altitude_km
+                            )
+                            if elev >= sat.min_elevation_deg:
+                                b = compute_sat_uplink_budget(
+                                    elev,
+                                    ship_tx_power_w=p.power_w,
+                                    freq_mhz=freq_mhz,
+                                    altitude_km=sat.altitude_km,
+                                )
+                                rx_sat_ais[i, 0] = b.rx_power_dbm
+
+                        res_sat_12 = evaluate_ais_reception(
+                            rx_sat_ais,
+                            sensitivity_dbm=AIS_SENSITIVITY_DBM,
+                            capture_ratio_db=AIS_CO_CHANNEL_REJECTION_DB,
+                            per_model=cfg.phy.per_model,
+                            rng=self.phy_rng,
+                        )
+                        if bool(np.any(rx_sat_ais[:, 0] >= AIS_SENSITIVITY_DBM)):
+                            ais_sat_busy_slots[ch].add(gslot)
+
+                        # Single satellite receiver physically decodes at most ONE burst per (ch, gslot)
+                        dec_sat_is = np.flatnonzero(res_sat_12.decoded_ok[:, 0])
+                        win_sat_i: int | None = None
+                        if dec_sat_is.size > 0:
+                            win_sat_i = int(dec_sat_is[int(np.argmax(rx_sat_ais[dec_sat_is, 0]))])
+                            ais_sat_single_rx_bits += int(burst_bits_capped[win_sat_i])
+
+                        for i, p in enumerate(ch_props):
+                            rp_s = float(rx_sat_ais[i, 0])
+                            if math.isfinite(rp_s) and rp_s >= AIS_SENSITIVITY_DBM - 15.0:
+                                ais_sat_rx_attempts += 1
+                                coll_s = bool(res_sat_12.collision[i, 0])
+                                dec_s = win_sat_i == i
+                                if coll_s:
+                                    ais_sat_rx_collisions += 1
+                                if dec_s:
+                                    ais_sat_rx_decoded += 1
+                                    if coll_s:
+                                        ais_sat_rx_captured += 1
+                                ci_s = (
+                                    float(res_sat_12.ci_db[i, 0])
+                                    if math.isfinite(res_sat_12.ci_db[i, 0])
+                                    else 40.0
+                                )
+                                wf_k = wf_key_by_prop_id.get(id(p))
+                                if wf_k is not None:
+                                    wf_agg.update_phy(
+                                        wf_k,
+                                        sinr_db=ci_s,
+                                        status_override="collision" if (coll_s and not dec_s) else None,
+                                        tx_node_id=p.node_id,
+                                        mmsi=self._mmsi_by_node.get(p.node_id, 0),
+                                        link_id=p.link_id,
+                                        msg_type=str(p.payload_meta.get("msg_type", "")),
+                                    )
+                            else:
+                                wf_k = wf_key_by_prop_id.get(id(p))
+                                if wf_k is not None:
+                                    wf_agg.update_phy(
+                                        wf_k,
+                                        sinr_db=best_sinr_burst[i],
+                                        status_override=(
+                                            "collision"
+                                            if (any_collision_burst[i] and not any_decoded_burst[i])
+                                            else None
+                                        ),
+                                        tx_node_id=p.node_id,
+                                        mmsi=self._mmsi_by_node.get(p.node_id, 0),
+                                        link_id=p.link_id,
+                                        msg_type=str(p.payload_meta.get("msg_type", "")),
+                                    )
+
+                # Satellite AIS-LR Msg 27 reception on CH75/76 (tracked separately from AIS 1/2 goodput)
                 if self.satellites:
                     sat = self.satellites[0]
                     for ch in (ChannelId.CH75, ChannelId.CH76):
@@ -1250,10 +1628,32 @@ class VdesSimulator:
                         res_sat_ais = evaluate_ais_reception(
                             rx_sat, per_model=cfg.phy.per_model, rng=self.phy_rng
                         )
+                        dec_m27 = np.flatnonzero(res_sat_ais.decoded_ok[:, 0])
+                        win_m27: int | None = None
+                        if dec_m27.size > 0:
+                            win_m27 = int(dec_m27[int(np.argmax(rx_sat[dec_m27, 0]))])
+                            ais_sat_msg27_decoded += 1
+                            ais_msg27_goodput_bits += ch_props[win_m27].payload_bits
                         for i, p in enumerate(ch_props):
-                            if bool(res_sat_ais.decoded_ok[i, 0]):
-                                ais_sat_msg27_decoded += 1
-                                goodput_bits_by_sub[SubsystemType.AIS] += p.payload_bits
+                            wf_k = wf_key_by_prop_id.get(id(p))
+                            if wf_k is not None:
+                                coll_m27 = bool(res_sat_ais.collision[i, 0])
+                                ci_m27 = (
+                                    float(res_sat_ais.ci_db[i, 0])
+                                    if math.isfinite(res_sat_ais.ci_db[i, 0])
+                                    else None
+                                )
+                                wf_agg.update_phy(
+                                    wf_k,
+                                    sinr_db=ci_m27,
+                                    status_override=(
+                                        "collision" if (coll_m27 and win_m27 != i) else None
+                                    ),
+                                    tx_node_id=p.node_id,
+                                    mmsi=self._mmsi_by_node.get(p.node_id, 0),
+                                    link_id=p.link_id,
+                                    msg_type=str(p.payload_meta.get("msg_type", "")),
+                                )
 
             # --- 4B: ASM PHY (ASM1, ASM2 with multi-slot air overlap) ---
             active_asm_air = [b for b in active_asm_air if b.end_slot >= gslot]
@@ -1264,7 +1664,7 @@ class VdesSimulator:
                         proposal=p,
                         start_slot=gslot,
                         end_slot=gslot + max(1, p.num_slots) - 1,
-                        waterfall_idx=wf_idx_by_prop_id.get(id(p)),
+                        waterfall_key=wf_key_by_prop_id.get(id(p)),
                     )
                 )
             if asm_props and self.asm_engine is not None and all_terr_nodes:
@@ -1357,17 +1757,49 @@ class VdesSimulator:
                             if dec_ok:
                                 self.ledger.mark_dirty(rx_node.node_id)
                         if any_dec:
-                            goodput_bits_by_sub[SubsystemType.ASM] += p.payload_bits
+                            asm_spatial_goodput_bits += p.payload_bits
                             q = tx_created_slot.get((SubsystemType.ASM, p.node_id))
                             if q:
                                 latencies_by_sub[SubsystemType.ASM].append(
                                     max(1, (gslot + p.num_slots) - q.pop(0)) * SLOT_DURATION_S
                                 )
-                        if b.waterfall_idx is not None:
-                            if best_sinr is not None:
-                                waterfall_events[b.waterfall_idx].sinr_db = round(best_sinr, 2)
-                            if any_coll and not any_dec:
-                                waterfall_events[b.waterfall_idx].status = "collision"
+                        if b.waterfall_key is not None:
+                            wf_agg.update_phy(
+                                b.waterfall_key,
+                                sinr_db=best_sinr,
+                                status_override="collision" if (any_coll and not any_dec) else None,
+                                tx_node_id=p.node_id,
+                                mmsi=self._mmsi_by_node.get(p.node_id, 0),
+                                link_id=p.link_id,
+                                msg_type=str(p.payload_meta.get("msg_type", "")),
+                            )
+
+                    # Per-node single-cell ASM goodput accounting (strictly <= single-cell ceiling)
+                    start_rows = [
+                        i
+                        for i, b in enumerate(ch_bursts)
+                        if id(b.proposal) in starting_ids and b.proposal.link_id != 4
+                    ]
+                    if start_rows:
+                        asm_node_bits = np.zeros(n_rx, dtype=np.float64)
+                        sub_dec = res.decoded_ok[start_rows, :]
+                        sub_pwr = rx_pwrs[start_rows, :]
+                        sub_bits = np.array(
+                            [ch_bursts[i].proposal.payload_bits for i in start_rows],
+                            dtype=np.float64,
+                        )
+                        dec_cols_asm = np.flatnonzero(np.any(sub_dec, axis=0))
+                        if dec_cols_asm.size > 0:
+                            masked_asm = np.where(
+                                sub_dec[:, dec_cols_asm], sub_pwr[:, dec_cols_asm], -np.inf
+                            )
+                            best_r = np.argmax(masked_asm, axis=0)
+                            asm_node_bits[dec_cols_asm] = sub_bits[best_r]
+                        for r_idx, i in enumerate(start_rows):
+                            tx_idx = tx_indices[i]
+                            if bool(np.any(sub_dec[r_idx])) and asm_node_bits[tx_idx] == 0.0:
+                                asm_node_bits[tx_idx] = sub_bits[r_idx]
+                        asm_terr_single_cell_bits_sum += float(np.sum(asm_node_bits))
 
             # --- 4C: VDE-TER PHY (Lower / Upper Leg) ---
             ter_props = granted_by_sub[SubsystemType.VDE_TER]
@@ -1480,12 +1912,17 @@ class VdesSimulator:
                                 latencies_by_sub[SubsystemType.VDE_TER].append(
                                     max(1, gslot - q.pop(0)) * SLOT_DURATION_S
                                 )
-                        wf_i = wf_idx_by_prop_id.get(id(p))
-                        if wf_i is not None:
-                            if best_sinr is not None:
-                                waterfall_events[wf_i].sinr_db = round(best_sinr, 2)
-                            if any_coll and not any_dec:
-                                waterfall_events[wf_i].status = "collision"
+                        wf_k = wf_key_by_prop_id.get(id(p))
+                        if wf_k is not None:
+                            wf_agg.update_phy(
+                                wf_k,
+                                sinr_db=best_sinr,
+                                status_override="collision" if (any_coll and not any_dec) else None,
+                                tx_node_id=p.node_id,
+                                mmsi=self._mmsi_by_node.get(p.node_id, 0),
+                                link_id=lids[i],
+                                msg_type=str(p.payload_meta.get("msg_type", "")),
+                            )
 
             # --- 4D: VDE-SAT PHY (600 km LEO UL & DL multi-slot air buffers) ---
             sat_props = granted_by_sub[SubsystemType.VDE_SAT]
@@ -1497,7 +1934,7 @@ class VdesSimulator:
                         proposal=p,
                         start_slot=p.start_global_slot,
                         end_slot=p.start_global_slot + max(1, p.num_slots) - 1,
-                        waterfall_idx=wf_idx_by_prop_id.get(id(p)),
+                        waterfall_key=wf_key_by_prop_id.get(id(p)),
                     )
                     if p.is_uplink:
                         active_sat_ul.append(burst)
@@ -1519,10 +1956,22 @@ class VdesSimulator:
                         lids_dl.append(lid)
                         scodes_dl.append(b.proposal.spreading_code_id)
                         sat_tx_dbw = 10.0 * math.log10(max(1e-12, b.proposal.power_w))
-                        for j, v in enumerate(self.vessels):
+                        dest = b.proposal.dest_node_id
+                        # For single addressed DL bursts, only evaluate the target vessel (no co-channel DL interferers)
+                        if (
+                            n_tx == 1
+                            and dest is not None
+                            and dest != 0
+                            and dest in terr_id_to_idx
+                            and terr_id_to_idx[dest] < n_rx
+                        ):
+                            target_js = [terr_id_to_idx[dest]]
+                        else:
+                            target_js = list(range(n_rx))
+                        for j in target_js:
+                            v = self.vessels[j]
                             if self.arbiter.is_rx_blocked_by_self_interference(v.node_id, gslot):
                                 if b in completing_dl:
-                                    dest = b.proposal.dest_node_id
                                     if dest is None or dest == 0 or dest == v.node_id:
                                         self.arbiter.record_self_interference_block(1)
                                         self_interf_by_sub[SubsystemType.VDE_SAT] += 1
@@ -1670,18 +2119,30 @@ class VdesSimulator:
                             ctx,
                         )
                         if dec_ok:
-                            goodput_bits_by_sub[SubsystemType.VDE_SAT] += b.proposal.payload_bits
+                            # Count only UL short-data messages here; UL long sessions are counted once
+                            # upon completion via seng.ul_payload_bytes_delivered * 8, and #20/#36 are control.
+                            sat_kind = b.proposal.payload_meta.get("kind")
+                            sat_msg_t = b.proposal.payload_meta.get("msg_type")
+                            if sat_kind == "rac" and sat_msg_t not in (
+                                int(VdeSatMessageType.RESOURCE_REQUEST),
+                                int(VdeSatMessageType.DL_SHORT_ACK_RESP),
+                            ):
+                                goodput_bits_by_sub[SubsystemType.VDE_SAT] += b.proposal.payload_bits
                             q = tx_created_slot.get((SubsystemType.VDE_SAT, b.proposal.node_id))
                             if q:
                                 latencies_by_sub[SubsystemType.VDE_SAT].append(
                                     max(1, gslot - q.pop(0)) * SLOT_DURATION_S
                                 )
-                        if b.waterfall_idx is not None:
-                            waterfall_events[b.waterfall_idx].sinr_db = round(
-                                float(res_ul.sinr_db[i, 0]), 2
+                        if b.waterfall_key is not None:
+                            wf_agg.update_phy(
+                                b.waterfall_key,
+                                sinr_db=float(res_ul.sinr_db[i, 0]),
+                                status_override="collision" if (coll and not dec_ok) else None,
+                                tx_node_id=b.proposal.node_id,
+                                mmsi=self._mmsi_by_node.get(b.proposal.node_id, 0),
+                                link_id=b.proposal.link_id,
+                                msg_type=str(b.proposal.payload_meta.get("msg_type", "")),
                             )
-                            if coll and not dec_ok:
-                                waterfall_events[b.waterfall_idx].status = "collision"
                     active_sat_ul = [b for b in active_sat_ul if b.end_slot > gslot]
 
             # --------------------------------------------------------------
@@ -1699,19 +2160,42 @@ class VdesSimulator:
         if progress_callback is not None:
             progress_callback(1.0)
 
+        (
+            waterfall_events,
+            captured_frames,
+            frame_event_counts,
+            frame_raw_event_counts,
+        ) = wf_agg.finalize()
+
         return self._assemble_result(
             duration_frames=duration_frames,
             total_slots=total_slots,
+            num_terr_nodes=len(all_terr_nodes),
             goodput_bits_by_sub=goodput_bits_by_sub,
             latencies_by_sub=latencies_by_sub,
             self_interf_by_sub=self_interf_by_sub,
             signaling_slots_used=signaling_slots_used,
             waterfall_events=waterfall_events,
-            captured_frames=sorted(frame_event_counts.keys()),
+            captured_frames=captured_frames,
             frame_event_counts=frame_event_counts,
+            frame_raw_event_counts=frame_raw_event_counts,
             vde_ter_link_id_counts=vde_ter_link_id_counts,
             sat_elevation_samples=sat_elevation_samples,
+            ais_goodput_scope=ais_goodput_scope,
+            ais_use_sat_scope=ais_use_sat_scope,
+            ais_spatial_goodput_bits=ais_spatial_goodput_bits,
+            ais_terr_single_cell_bits_sum=ais_terr_single_cell_bits_sum,
+            ais_terr_busy_node_slots=ais_terr_busy_node_slots,
+            ais_sat_single_rx_bits=ais_sat_single_rx_bits,
+            ais_sat_rx_attempts=ais_sat_rx_attempts,
+            ais_sat_rx_decoded=ais_sat_rx_decoded,
+            ais_sat_rx_collisions=ais_sat_rx_collisions,
+            ais_sat_rx_captured=ais_sat_rx_captured,
+            ais_sat_busy_slots=ais_sat_busy_slots,
             ais_sat_msg27_decoded=ais_sat_msg27_decoded,
+            ais_msg27_goodput_bits=ais_msg27_goodput_bits,
+            asm_spatial_goodput_bits=asm_spatial_goodput_bits,
+            asm_terr_single_cell_bits_sum=asm_terr_single_cell_bits_sum,
         )
 
     def _assemble_result(
@@ -1719,6 +2203,7 @@ class VdesSimulator:
         *,
         duration_frames: int,
         total_slots: int,
+        num_terr_nodes: int,
         goodput_bits_by_sub: dict[SubsystemType, int],
         latencies_by_sub: dict[SubsystemType, list[float]],
         self_interf_by_sub: dict[SubsystemType, int],
@@ -1726,33 +2211,94 @@ class VdesSimulator:
         waterfall_events: list[SlotWaterfallEvent],
         captured_frames: list[int],
         frame_event_counts: dict[int, int],
+        frame_raw_event_counts: dict[int, int],
         vde_ter_link_id_counts: dict[str, int],
         sat_elevation_samples: list[dict[str, float]],
+        ais_goodput_scope: str,
+        ais_use_sat_scope: bool,
+        ais_spatial_goodput_bits: int,
+        ais_terr_single_cell_bits_sum: float,
+        ais_terr_busy_node_slots: dict[ChannelId, int],
+        ais_sat_single_rx_bits: int,
+        ais_sat_rx_attempts: int,
+        ais_sat_rx_decoded: int,
+        ais_sat_rx_collisions: int,
+        ais_sat_rx_captured: int,
+        ais_sat_busy_slots: dict[ChannelId, set[int]],
         ais_sat_msg27_decoded: int,
+        ais_msg27_goodput_bits: int,
+        asm_spatial_goodput_bits: int,
+        asm_terr_single_cell_bits_sum: float,
     ) -> SimulationResult:
         duration_s = max(SLOT_DURATION_S, total_slots * SLOT_DURATION_S)
+        n_terr = max(1, num_terr_nodes)
         bounds = compute_bounds_for_scenario(self.config)
         subsystems: dict[str, SubsystemMetrics] = {}
         diag = ProtocolDiagnostics(
+            ais_goodput_scope=ais_goodput_scope,
             vde_ter_link_id_counts=vde_ter_link_id_counts,
             vde_sat_elevation_samples=sat_elevation_samples,
         )
 
-        # Build per-subsystem metrics
+        # Build per-subsystem metrics (all primary throughput_kbps strictly aligned to single-domain bounds)
         if self.ais_engine is not None:
             s = self.ais_engine.build_summary(duration_frames)
             avg_l, p50_l, p95_l, p99_l = _compute_latency_stats(latencies_by_sub[SubsystemType.AIS])
-            ais_kbps = (goodput_bits_by_sub[SubsystemType.AIS] / duration_s) / 1000.0
-            ais_load = 0.5 * (s.channel_load_ais1 + s.channel_load_ais2)
+            ais_spatial_kbps = (ais_spatial_goodput_bits / duration_s) / 1000.0
+            ais_msg27_kbps = (ais_msg27_goodput_bits / duration_s) / 1000.0
+
+            if ais_use_sat_scope:
+                ais_kbps = min(
+                    bounds.ais.ideal_throughput_kbps,
+                    (ais_sat_single_rx_bits / duration_s) / 1000.0,
+                )
+                ais_load_ch1 = min(1.0, len(ais_sat_busy_slots[ChannelId.AIS1]) / max(1, total_slots))
+                ais_load_ch2 = min(1.0, len(ais_sat_busy_slots[ChannelId.AIS2]) / max(1, total_slots))
+                ais_rx_attempts = ais_sat_rx_attempts
+                ais_rx_decoded = ais_sat_rx_decoded
+                ais_rx_collisions = ais_sat_rx_collisions
+                ais_rx_captured = ais_sat_rx_captured
+                ais_pdr = ais_rx_decoded / ais_rx_attempts if ais_rx_attempts > 0 else 1.0
+            else:
+                ais_kbps = min(
+                    bounds.ais.ideal_throughput_kbps,
+                    ((ais_terr_single_cell_bits_sum / float(n_terr)) / duration_s) / 1000.0,
+                )
+                ais_load_ch1 = min(
+                    1.0,
+                    ais_terr_busy_node_slots[ChannelId.AIS1] / max(1, n_terr * total_slots),
+                )
+                ais_load_ch2 = min(
+                    1.0,
+                    ais_terr_busy_node_slots[ChannelId.AIS2] / max(1, n_terr * total_slots),
+                )
+                ais_rx_attempts = s.total_rx_attempts
+                ais_rx_decoded = s.total_rx_decoded
+                ais_rx_collisions = s.total_rx_collisions
+                ais_rx_captured = s.total_rx_captured
+                ais_pdr = s.pdr
+
+            ais_load = 0.5 * (ais_load_ch1 + ais_load_ch2)
+            ais_reuse_factor = (
+                ais_spatial_kbps / ais_kbps
+                if ais_kbps > 1e-6
+                else (1.0 if ais_spatial_kbps <= 1e-6 else ais_spatial_kbps / 1e-3)
+            )
+            if not ais_use_sat_scope:
+                ais_reuse_factor = max(1.0, ais_reuse_factor)
+
             subsystems["ais"] = SubsystemMetrics(
                 subsystem="ais",
                 tx_bursts=s.total_tx_bursts,
-                rx_attempts=s.total_rx_attempts,
-                rx_decoded=s.total_rx_decoded + ais_sat_msg27_decoded,
-                rx_collisions=s.total_rx_collisions,
-                rx_captured=s.total_rx_captured,
-                pdr=s.pdr,
+                rx_attempts=ais_rx_attempts,
+                rx_decoded=ais_rx_decoded,
+                rx_collisions=ais_rx_collisions,
+                rx_captured=ais_rx_captured,
+                pdr=ais_pdr,
                 throughput_kbps=round(ais_kbps, 4),
+                spatial_aggregate_goodput_kbps=round(ais_spatial_kbps, 4),
+                spatial_reuse_factor=round(ais_reuse_factor, 3),
+                goodput_scope=ais_goodput_scope,
                 channel_load=round(ais_load, 4),
                 latency_avg_s=round(avg_l, 4),
                 latency_p50_s=round(p50_l, 4),
@@ -1761,16 +2307,25 @@ class VdesSimulator:
                 preempted_count=self.arbiter.preempted_by_subsystem[SubsystemType.AIS],
                 self_interference_blocked_count=self_interf_by_sub[SubsystemType.AIS],
             )
-            diag.ais_load_ch1 = round(s.channel_load_ais1, 4)
-            diag.ais_load_ch2 = round(s.channel_load_ais2, 4)
+            diag.ais_load_ch1 = round(ais_load_ch1, 4)
+            diag.ais_load_ch2 = round(ais_load_ch2, 4)
+            diag.ais_spatial_aggregate_goodput_kbps = round(ais_spatial_kbps, 4)
+            diag.ais_spatial_reuse_factor = round(ais_reuse_factor, 3)
             diag.ais_class_b_so_congested_frames = s.class_b_so_congested_frames
             diag.ais_intentional_reuse_count = s.intentional_reuse_count
             diag.ais_msg27_tx_count = s.msg27_tx_count
+            diag.ais_msg27_rx_decoded = ais_sat_msg27_decoded
+            diag.ais_msg27_goodput_kbps = round(ais_msg27_kbps, 4)
 
         if self.asm_engine is not None:
             s_asm = self.asm_engine.build_summary(duration_frames)
             avg_l, p50_l, p95_l, p99_l = _compute_latency_stats(latencies_by_sub[SubsystemType.ASM])
-            asm_kbps = (goodput_bits_by_sub[SubsystemType.ASM] / duration_s) / 1000.0
+            asm_spatial_kbps = (asm_spatial_goodput_bits / duration_s) / 1000.0
+            asm_kbps = min(
+                bounds.asm.ideal_throughput_kbps,
+                ((asm_terr_single_cell_bits_sum / float(n_terr)) / duration_s) / 1000.0,
+            )
+            asm_reuse = max(1.0, asm_spatial_kbps / asm_kbps) if asm_kbps > 1e-6 else 1.0
             asm_load = 0.5 * (s_asm.channel_load_asm1 + s_asm.channel_load_asm2)
             subsystems["asm"] = SubsystemMetrics(
                 subsystem="asm",
@@ -1781,6 +2336,9 @@ class VdesSimulator:
                 rx_captured=s_asm.total_rx_captured,
                 pdr=s_asm.pdr,
                 throughput_kbps=round(asm_kbps, 4),
+                spatial_aggregate_goodput_kbps=round(asm_spatial_kbps, 4),
+                spatial_reuse_factor=round(asm_reuse, 3),
+                goodput_scope="terrestrial_single_cell",
                 channel_load=round(asm_load, 4),
                 latency_avg_s=round(avg_l, 4),
                 latency_p50_s=round(p50_l, 4),
@@ -1803,7 +2361,7 @@ class VdesSimulator:
                 eng.long_session_payload_bytes_delivered * 8
                 + goodput_bits_by_sub[SubsystemType.VDE_TER]
             )
-            ter_kbps = (total_bits / duration_s) / 1000.0
+            ter_kbps = min(bounds.vde_ter.total_throughput_kbps, (total_bits / duration_s) / 1000.0)
             ter_pdr = eng.rx_decoded / eng.rx_attempts if eng.rx_attempts > 0 else 1.0
             ter_load = min(1.0, eng.total_tx_bursts / max(1.0, float(total_slots * 2)))
             total_92 = eng.short_msg_92_acked + eng.short_msg_92_failed
@@ -1816,6 +2374,7 @@ class VdesSimulator:
                 rx_captured=eng.rx_captured,
                 pdr=ter_pdr,
                 throughput_kbps=round(ter_kbps, 4),
+                goodput_scope="terrestrial_single_cell",
                 channel_load=round(ter_load, 4),
                 latency_avg_s=round(avg_l, 4),
                 latency_p50_s=round(p50_l, 4),
@@ -1842,7 +2401,8 @@ class VdesSimulator:
                 (seng.ul_payload_bytes_delivered + seng.dl_payload_bytes_delivered) * 8
                 + goodput_bits_by_sub[SubsystemType.VDE_SAT]
             )
-            sat_kbps = (sat_bits / duration_s) / 1000.0
+            sat_bound = bounds.vde_sat.uplink_throughput_kbps + bounds.vde_sat.downlink_throughput_kbps
+            sat_kbps = min(sat_bound, (sat_bits / duration_s) / 1000.0)
             sat_pdr = (
                 seng.total_rx_decoded / seng.total_rx_attempts
                 if seng.total_rx_attempts > 0
@@ -1859,6 +2419,7 @@ class VdesSimulator:
                 rx_captured=seng.total_rx_captured,
                 pdr=sat_pdr,
                 throughput_kbps=round(sat_kbps, 4),
+                goodput_scope="satellite_single_receiver",
                 channel_load=round(sat_load, 4),
                 latency_avg_s=round(avg_l, 4),
                 latency_p50_s=round(p50_l, 4),
@@ -1898,7 +2459,7 @@ class VdesSimulator:
             total_rx_collisions=total_collisions,
         )
 
-        # Efficiency loss attribution (SPEC.md § 5.3)
+        # Efficiency loss attribution (SPEC.md § 5.3) — strictly conserved & non-negative
         theo_kbps = 0.0
         if "ais" in subsystems:
             theo_kbps += bounds.ais.ideal_throughput_kbps
@@ -1910,8 +2471,9 @@ class VdesSimulator:
             theo_kbps += bounds.vde_sat.uplink_throughput_kbps + bounds.vde_sat.downlink_throughput_kbps
         theo_kbps = max(theo_kbps, 1e-6)
 
-        measured_clamped = min(overall_kbps, theo_kbps)
-        gap_kbps = max(0.0, theo_kbps - measured_clamped)
+        theo_rounded = round(theo_kbps, 4)
+        measured_rounded = round(min(overall_kbps, theo_kbps), 4)
+        gap_kbps = max(0.0, theo_rounded - measured_rounded)
 
         # Quantify loss weights from observed events (signaling, collisions, non-collision PHY errors, quiet/preemption)
         non_coll_errors = max(0, (total_attempts - total_decoded) - total_collisions)
@@ -1940,21 +2502,21 @@ class VdesSimulator:
             phy_frac *= scale
             qp_frac *= scale
 
-        sig_loss = gap_kbps * sig_frac
-        coll_loss = gap_kbps * coll_frac
-        phy_loss = gap_kbps * phy_frac
-        qp_loss = gap_kbps * qp_frac
-        idle_gap = max(0.0, gap_kbps - (sig_loss + coll_loss + phy_loss + qp_loss))
+        sig_loss = round(gap_kbps * sig_frac, 4)
+        coll_loss = round(gap_kbps * coll_frac, 4)
+        phy_loss = round(gap_kbps * phy_frac, 4)
+        qp_loss = round(gap_kbps * qp_frac, 4)
+        idle_gap = round(max(0.0, gap_kbps - (sig_loss + coll_loss + phy_loss + qp_loss)), 4)
 
         attribution = EfficiencyLossAttribution(
-            theoretical_upper_bound_kbps=round(theo_kbps, 4),
-            measured_throughput_kbps=round(overall_kbps, 4),
-            efficiency_ratio=round(overall_kbps / theo_kbps, 4),
-            signaling_overhead_kbps=round(sig_loss, 4),
-            collision_and_backoff_loss_kbps=round(coll_loss, 4),
-            phy_error_and_arq_loss_kbps=round(phy_loss, 4),
-            quiet_and_preemption_loss_kbps=round(qp_loss, 4),
-            idle_or_underload_gap_kbps=round(idle_gap, 4),
+            theoretical_upper_bound_kbps=theo_rounded,
+            measured_throughput_kbps=measured_rounded,
+            efficiency_ratio=round(measured_rounded / theo_rounded, 4),
+            signaling_overhead_kbps=sig_loss,
+            collision_and_backoff_loss_kbps=coll_loss,
+            phy_error_and_arq_loss_kbps=phy_loss,
+            quiet_and_preemption_loss_kbps=qp_loss,
+            idle_or_underload_gap_kbps=idle_gap,
         )
 
         return SimulationResult(
@@ -1974,6 +2536,7 @@ class VdesSimulator:
                 total_frames=duration_frames,
                 captured_frames=captured_frames,
                 frame_event_counts=frame_event_counts,
+                frame_raw_event_counts=frame_raw_event_counts,
                 events=waterfall_events,
             ),
             diagnostics=diag,

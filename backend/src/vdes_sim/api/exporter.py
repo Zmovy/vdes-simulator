@@ -152,6 +152,23 @@ def export_job_markdown(job: JobRecord) -> str:
                 f"{m.channel_load * 100.0:.2f}% | {m.preempted_count} |"
             )
 
+        if "ais" in res.subsystems:
+            ais_m = res.subsystems["ais"]
+            d = res.diagnostics
+            scope_desc = (
+                "Satellite Single Receiver (AIS 1/2)"
+                if d.ais_goodput_scope == "satellite_single_receiver"
+                else "Terrestrial Single VHF Cell (AIS 1/2)"
+            )
+            lines.extend(
+                [
+                    "",
+                    f"- **AIS Goodput Scope**: {scope_desc} (aligned with `12.6 kbps` dual-channel single-collision-domain ceiling)",
+                    f"- **AIS Wide-Area Spatial Aggregate Goodput**: {d.ais_spatial_aggregate_goodput_kbps:.3f} kbps (equivalent spatial reuse factor: {d.ais_spatial_reuse_factor:.2f}x)",
+                    f"- **AIS-LR CH 75/76 (Msg 27, separate from AIS 1/2)**: {d.ais_msg27_rx_decoded} decoded / {d.ais_msg27_tx_count} TX ({d.ais_msg27_goodput_kbps:.3f} kbps)",
+                ]
+            )
+
         lines.extend(
             [
                 "",

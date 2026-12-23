@@ -406,15 +406,34 @@ export function buildSingleRunComparisonOption(
         if (!subKey) return "";
         const m = measuredRaw[idx] ?? 0;
         const t = theoreticalRaw[idx] ?? 0;
+        const subMetrics = sim.subsystems[subKey];
         const utilPct = t > 0 ? (m / t) * 100 : 0;
-        const pdrPct = (sim.subsystems[subKey]?.pdr ?? 0) * 100;
-        return [
-          `<div style="font-weight:600;margin-bottom:4px">${SUBSYSTEM_LABELS[subKey] ?? subKey} 子系统</div>`,
+        const pdrPct = (subMetrics?.pdr ?? 0) * 100;
+        const scopeLabel =
+          subMetrics?.goodput_scope === "satellite_single_receiver"
+            ? "星载单接收机碰撞域"
+            : subMetrics?.goodput_scope === "terrestrial_single_cell"
+              ? "地面单小区碰撞域"
+              : null;
+        const rows = [
+          `<div style="font-weight:600;margin-bottom:4px">${SUBSYSTEM_LABELS[subKey] ?? subKey} 子系统${scopeLabel ? `（${scopeLabel}）` : ""}</div>`,
           `<div>实测有效吞吐：<b>${m.toFixed(2)} kbps</b></div>`,
           `<div>理论解析上限：<b>${t.toFixed(2)} kbps</b></div>`,
           `<div>协议有效利用率：<b>${utilPct.toFixed(1)}%</b></div>`,
           `<div>子系统投递率 (PDR)：${pdrPct.toFixed(1)}%</div>`,
-        ].join("");
+        ];
+        if (
+          subMetrics?.spatial_aggregate_goodput_kbps !== undefined &&
+          subMetrics.spatial_aggregate_goodput_kbps !== null &&
+          subMetrics.spatial_reuse_factor !== undefined &&
+          subMetrics.spatial_reuse_factor !== null &&
+          subMetrics.spatial_reuse_factor > 1.05
+        ) {
+          rows.push(
+            `<div>广域多小区空间复用总吞吐：<b>${subMetrics.spatial_aggregate_goodput_kbps.toFixed(2)} kbps</b>（等效 ${subMetrics.spatial_reuse_factor.toFixed(1)}×）</div>`
+          );
+        }
+        return rows.join("");
       },
     },
     legend: {
@@ -695,6 +714,14 @@ export function CapacityDualTrackChart({
                   </span>
                   <span>PDR {(metrics.pdr * 100).toFixed(1)}%</span>
                 </div>
+                {metrics.spatial_aggregate_goodput_kbps != null &&
+                  metrics.spatial_reuse_factor != null &&
+                  metrics.spatial_reuse_factor > 1.05 && (
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums pt-0.5 border-t border-slate-200/60 dark:border-slate-700/60">
+                      广域空间复用总吞吐 {metrics.spatial_aggregate_goodput_kbps.toFixed(2)} kbps（
+                      {metrics.spatial_reuse_factor.toFixed(1)}×）
+                    </div>
+                  )}
               </div>
             );
           })}

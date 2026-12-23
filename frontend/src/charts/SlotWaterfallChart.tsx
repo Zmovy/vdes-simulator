@@ -234,13 +234,39 @@ export function buildSlotWaterfallOption(
         const slotDesc = span > 1 ? `${ev.slot}–${endSlot}` : `${ev.slot}`;
         const hexslot = Math.floor(ev.slot / 6);
         const tdmaCh = ev.slot % 6;
-        return [
+        const txCount = Math.max(1, ev.tx_count ?? 1);
+        const collisionCount = Math.max(0, ev.collision_count ?? 0);
+        const preemptedCount = Math.max(0, ev.preempted_count ?? 0);
+        const sinrText =
+          ev.sinr_db !== null
+            ? ev.sinr_avg_db !== undefined &&
+              ev.sinr_avg_db !== null &&
+              txCount > 1 &&
+              Math.abs(ev.sinr_avg_db - ev.sinr_db) >= 0.05
+              ? `最差 ${ev.sinr_db} dB / 均值 ${ev.sinr_avg_db} dB`
+              : `${ev.sinr_db} dB`
+            : "—";
+
+        const lines = [
           `<div style="font-weight:600;margin-bottom:4px">${WATERFALL_LANE_LABELS[ev.lane] ?? ev.lane} · ${WATERFALL_STATUS_META[ev.status].label}</div>`,
           `<div>UTC 第 ${ev.frame} 帧（${formatFrameTimeRange(ev.frame)}）· 时隙 ${slotDesc} / 2249（Hexslot ${hexslot}，TDMA 信道 ${tdmaCh}）</div>`,
-          `<div>发射节点：#${ev.tx_node_id}（MMSI ${ev.mmsi}）· 占槽 ${span} 个</div>`,
-          `<div>Link ID：${ev.link_id ?? "—"} · SINR：${ev.sinr_db !== null ? `${ev.sinr_db} dB` : "—"}</div>`,
-          `<div>消息类型：${ev.msg_type || ev.subsystem}</div>`,
-        ].join("");
+        ];
+        if (txCount > 1 || collisionCount > 0 || preemptedCount > 0) {
+          const detailParts = [`本时隙并发发射：<b>${txCount}</b> 次`];
+          if (collisionCount > 0) {
+            detailParts.push(`冲突：<b>${collisionCount}</b> 次`);
+          }
+          if (preemptedCount > 0) {
+            detailParts.push(`抢占：<b>${preemptedCount}</b> 次`);
+          }
+          lines.push(`<div>${detailParts.join(" · ")}</div>`);
+        }
+        lines.push(
+          `<div>${txCount > 1 ? "代表发射节点" : "发射节点"}：#${ev.tx_node_id}（MMSI ${ev.mmsi}）· 占槽 ${span} 个</div>`,
+          `<div>Link ID：${ev.link_id ?? "—"} · SINR：${sinrText}</div>`,
+          `<div>消息类型：${ev.msg_type || ev.subsystem}</div>`
+        );
+        return lines.join("");
       },
     },
     grid: { left: 176, right: 24, top: 18, bottom: 76 },
@@ -328,7 +354,24 @@ export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfall
     return counts;
   }, [waterfall, frames]);
 
+  const rawRfCountByFrame = useMemo(() => {
+    const counts = new Map<number, number>();
+    if (!waterfall?.frame_raw_event_counts) return counts;
+    for (const [k, v] of Object.entries(waterfall.frame_raw_event_counts)) {
+      const parsed = Number(k);
+      if (!Number.isNaN(parsed)) {
+        counts.set(parsed, v);
+      }
+    }
+    return counts;
+  }, [waterfall]);
+
+  const hasRawEventCounts = Boolean(
+    waterfall?.frame_raw_event_counts &&
+      Object.keys(waterfall.frame_raw_event_counts).length > 0
+  );
   const rawFrameEventCount = eventCountByFrame.get(activeFrame) ?? 0;
+  const totalRawRfEventsInFrame = rawRfCountByFrame.get(activeFrame) ?? rawFrameEventCount;
 
   const frameEventCount = useMemo(() => {
     if (!waterfall) return 0;
@@ -373,8 +416,13 @@ export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfall
             2250 时隙多信道占用瀑布图（60 s UTC 帧）
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            第 {activeFrame} 帧共 {frameEventCount} 条射频事件（{formatFrameTimeRange(activeFrame)}
-            ）· 支持鼠标滚轮或拖动底部滑块缩放至单 Hexslot（6 时隙）或单时隙（26.67 ms）
+            {hasRawEventCounts
+              ? `全帧 0–2249 完整统计 · 第 ${activeFrame} 帧（${formatFrameTimeRange(
+                  activeFrame
+                )}）共 ${frameEventCount.toLocaleString()} 个聚合时隙单元 / ${totalRawRfEventsInFrame.toLocaleString()} 条原始射频事件 · 支持滚轮或滑块缩放至单 Hexslot（6 时隙）或单时隙`
+              : `第 ${activeFrame} 帧共 ${frameEventCount} 条射频事件（${formatFrameTimeRange(
+                  activeFrame
+                )}）· 支持鼠标滚轮或拖动底部滑块缩放至单 Hexslot（6 时隙）或单时隙（26.67 ms）`}
           </p>
         </div>
 

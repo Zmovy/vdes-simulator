@@ -252,4 +252,62 @@ describe("SlotWaterfallChart 中文时隙瀑布图", () => {
     fireEvent.click(screen.getByRole("button", { name: /上一帧/i }));
     expect(select.value).toBe("5");
   });
+
+  it("聚合槽位 tx_count > 1 时在 Tooltip 展示并发发射与冲突统计，副标题展示聚合数与原始事件总数", () => {
+    const aggWaterfall: WaterfallData = {
+      total_frames: 1,
+      captured_frames: [0],
+      frame_event_counts: { "0": 2 },
+      frame_raw_event_counts: { "0": 14500 },
+      lanes: [...WATERFALL_LANES],
+      events: [
+        {
+          frame: 0,
+          slot: 1850,
+          lane: "ais1",
+          status: "collision",
+          subsystem: "ais",
+          tx_node_id: 42,
+          mmsi: 200000042,
+          link_id: null,
+          sinr_db: -2.4,
+          sinr_avg_db: 3.1,
+          msg_type: "1",
+          num_slots: 1,
+          tx_count: 5,
+          collision_count: 3,
+          preempted_count: 0,
+        },
+        {
+          frame: 0,
+          slot: 2100,
+          lane: "vde_sat_ul",
+          status: "preempted",
+          subsystem: "vde_sat",
+          tx_node_id: 88,
+          mmsi: 200000088,
+          link_id: 21,
+          sinr_db: null,
+          msg_type: "37",
+          num_slots: 1,
+          tx_count: 2,
+          collision_count: 0,
+          preempted_count: 1,
+        },
+      ],
+    };
+
+    const option = buildSlotWaterfallOption(aggWaterfall, 0);
+    const tooltip = option.tooltip as { formatter?: (p: unknown) => string };
+    const html = tooltip.formatter?.({ data: { meta: aggWaterfall.events[0] } }) ?? "";
+    expect(html).toContain("并发发射");
+    expect(html).toContain("5");
+    expect(html).toContain("冲突");
+    expect(html).toContain("3");
+
+    render(<SlotWaterfallChart waterfall={aggWaterfall} />);
+    expect(screen.getByText(/全帧 0–2249 完整统计/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 个聚合时隙单元/i)).toBeInTheDocument();
+    expect(screen.getByText(/14,500 条原始射频事件|14500 条原始射频事件/i)).toBeInTheDocument();
+  });
 });

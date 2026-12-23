@@ -275,14 +275,19 @@ export interface SlotWaterfallEvent {
   mmsi: number;
   link_id: number | null;
   sinr_db: number | null;
+  sinr_avg_db?: number | null;
   msg_type: string;
   num_slots: number;
+  tx_count?: number;
+  collision_count?: number;
+  preempted_count?: number;
 }
 
 export interface WaterfallData {
   total_frames?: number;
   captured_frames: number[];
   frame_event_counts?: Record<string, number>;
+  frame_raw_event_counts?: Record<string, number>;
   lanes: string[];
   events: SlotWaterfallEvent[];
 }
@@ -312,6 +317,9 @@ export interface SubsystemMetrics {
   rx_captured: number;
   pdr: number;
   throughput_kbps: number;
+  spatial_aggregate_goodput_kbps?: number | null;
+  spatial_reuse_factor?: number | null;
+  goodput_scope?: string | null;
   channel_load: number;
   latency_avg_s: number;
   latency_p50_s: number;
@@ -346,9 +354,14 @@ export interface SatElevationSample {
 export interface ProtocolDiagnostics {
   ais_load_ch1: number;
   ais_load_ch2: number;
+  ais_goodput_scope?: string;
+  ais_spatial_aggregate_goodput_kbps?: number;
+  ais_spatial_reuse_factor?: number;
   ais_class_b_so_congested_frames: number;
   ais_intentional_reuse_count: number;
   ais_msg27_tx_count: number;
+  ais_msg27_rx_decoded?: number;
+  ais_msg27_goodput_kbps?: number;
   asm_load_ch1: number;
   asm_load_ch2: number;
   asm_quiet_time_triggers: number;
