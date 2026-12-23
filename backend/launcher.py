@@ -6,6 +6,7 @@ so Windows and macOS frozen `ProcessPoolExecutor` workers never recursively spaw
 
 from __future__ import annotations
 
+import faulthandler
 import multiprocessing
 import os
 import sys
@@ -20,6 +21,22 @@ for _blas_env in (
     "NUMEXPR_NUM_THREADS",
 ):
     os.environ.setdefault(_blas_env, "1")
+
+_HANG_DUMP_FILE = None
+if os.environ.get("VDES_DEBUG_HANG_DUMP") == "1" and os.environ.get("VDES_DATA_DIR"):
+    try:
+        _dump_dir = Path(os.environ["VDES_DATA_DIR"]) / "logs"
+        _dump_dir.mkdir(parents=True, exist_ok=True)
+        _HANG_DUMP_FILE = (_dump_dir / f"hang_{os.getpid()}.txt").open("w", encoding="utf-8")
+        _HANG_DUMP_FILE.write(
+            f"PID={os.getpid()} frozen={getattr(sys, 'frozen', False)} "
+            f"exe={sys.executable} base_exe={getattr(sys, '_base_executable', None)} "
+            f"argv={sys.argv}\n"
+        )
+        _HANG_DUMP_FILE.flush()
+        faulthandler.dump_traceback_later(20, file=_HANG_DUMP_FILE)
+    except OSError:
+        _HANG_DUMP_FILE = None
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
