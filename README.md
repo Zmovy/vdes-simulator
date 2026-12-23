@@ -13,11 +13,29 @@
 - **独立与全栈耦合双模式**：支持「单子系统独立模式」测定纯净协议极限，也支持「全栈耦合模式」真实还原船载多模终端的单发射机优先级仲裁（`P1 AIS > P2 ASM > P3 VDE-TER > P4 VDE-SAT`）与共址半双工自干扰阻塞。
 - **理论解析上限 vs 时隙仿真双轨对比**：实时计算 ITU 无碰撞理论容量上限，与仿真有效吞吐量（含 95% 置信区间）同图对照，并拆解 6 项容量效率折损归因。
 - **多进程扫参与 SLA 容量拐点定位**：基于多进程蒙特卡洛并行扫参，自动检测 `PDR`、`AIS` 信道负载与端到端时延的 `SLA` 瓶颈并线性插值定位容量拐点。
-- **全中文交互式工作台与一键导出**：内置 4 个典型海事场景、2250 时隙 9 通道瀑布图、深度协议诊断视图与浅/深双主题，支持一键导出 `CSV`、`JSON` 与自动化 `Markdown` 实验报告。
+- **全中文交互式工作台与一键导出**：内置 4 个典型海事场景与可持久化自定义场景管理（6 模块可视化编辑器 + YAML/JSON 双向同步）、2250 时隙 10 通道无损聚合瀑布图（CH 75/76 独立分轨）、深度协议诊断视图与浅/深双主题，支持一键导出 `CSV`、`JSON` 与自动化 `Markdown` 实验报告。
+- **跨平台桌面端一体化发布（macOS & Windows）**：基于 Electron 桌面壳 + PyInstaller (`onedir`) 后端 Sidecar + FastAPI 单源 SPA 托管，终端用户**无需安装 Python 或 Node.js，双击即可运行**，同时保留完整的前后端分离热重载开发工作流。
 
 ---
 
-## 环境要求与安装
+## 桌面端下载与安装（免配环境，推荐）
+
+普通工程用户无需配置 Python 或 Node.js 环境，直接前往 [GitHub Releases](https://github.com/Zmovy/vdes-simulator/releases)（或仓库 [Actions](https://github.com/Zmovy/vdes-simulator/actions) 构建产物）下载对应平台安装包即可双击运行：
+
+| 平台与架构 | 交付产物 | 说明 |
+| :--- | :--- | :--- |
+| **macOS (`arm64`)** | `VDES-AIS-Simulator-<ver>-mac-arm64.dmg` / `.zip` | 拖入 `Applications` 后双击启动；首次打开如遇未签名拦截，可右键「打开」或在终端执行 `xattr -cr /Applications/VDES-AIS-Simulator.app` |
+| **Windows (`x64`)** | `VDES-AIS-Simulator-<ver>-win-x64.exe` | NSIS 图形化安装向导，支持自定义安装目录与创建桌面快捷方式 |
+| **Windows 便携版 (`x64`)** | `VDES-AIS-Simulator-<ver>-win-x64.zip` | 绿色免安装，解压后直接双击 `VDES-AIS-Simulator.exe` 运行 |
+
+- **用户数据隔离目录**（自定义场景、导出结果与后端运行日志，升级或重装不丢失）：
+  - **macOS**：`~/Library/Application Support/VDES-AIS-Simulator`
+  - **Windows**：`%APPDATA%\VDES-AIS-Simulator`
+  - 也可在桌面应用顶部菜单栏直接点击 **`文件 → 打开用户数据目录 / 打开自定义场景目录 / 打开运行日志目录`** 快速访问。
+
+---
+
+## 源码开发模式：环境要求与安装
 
 ### 环境要求
 
@@ -86,10 +104,10 @@ npm --prefix frontend run dev
 
 | 预设场景 | 配置文件 | 默认规模 | 启用子系统 | 适用测试目标 |
 | :--- | :--- | :--- | :--- | :--- |
-| **繁忙港口/海峡近岸高密区** | `scenarios/port_dense.yaml` | 120 艘 · 2 分钟 | `AIS` + `ASM` + `VDE-TER` | 验证 `AIS` 50% 安全负载红线、单船 1-`LC` 保护与 `VDE-TER` 空闲 `LC` 借用增益 |
-| **近海/离岸过渡区** | `scenarios/coastal_transition.yaml` | 60 艘 · 2 分钟 | `AIS` + `ASM` + `VDE-TER` | 量化 15–60 NM 离岸走廊边缘低 `SINR` 触发 `ACM` 调阶（Link ID 19→18→17）及覆盖区外船间直连效率 |
-| **远洋开阔海域卫星覆盖** | `scenarios/open_ocean_sat.yaml` | 150 艘 · 3 分钟 | `AIS` + `VDE-SAT` | 评估 600 km LEO 过境、专用频道对 A、`#37/#38` 变长短消息以及仰角与 `PFD` 掩模对链路和 `RAC` 容量的制约 |
-| **突发应急/高并发接入风暴** | `scenarios/emergency_storm.yaml` | 200 艘 · 2 分钟 | `AIS` + `ASM` + `VDE-TER` + `VDE-SAT` | 模拟 20 秒突发应急风暴下的四栈并发冲击，检验 `RAC` 雪崩碰撞、`ASM` 3× 静默期、空闲 `LC` 借用与星地动态扩窗 |
+| **繁忙港口/海峡近岸高密区** | `scenarios/port_dense.yaml` | 80 艘 · 2 分钟 | `AIS` + `ASM` + `VDE-TER` | 验证 `AIS` 50% 安全负载红线、单船 1-`LC` 保护与 `VDE-TER` 空闲 `LC` 借用增益 |
+| **近海/离岸过渡区** | `scenarios/coastal_transition.yaml` | 60 艘 · 2 分钟 | `AIS` + `ASM` + `VDE-TER` | 量化 8–32 NM 离岸走廊边缘低 `SINR` 触发 `ACM` 调阶（Link ID 19→18→17）及覆盖区内外船间中继/直连效率 |
+| **远洋开阔海域卫星覆盖** | `scenarios/open_ocean_sat.yaml` | 120 艘 · 3 分钟 | `AIS` (含 LAIS CH 75/76) + `ASM` (Link ID 4 星载) + `VDE-SAT` | 评估 600 km LEO 过境、专用频道对 A、`#37/#38` 多档位变长短消息、星载外部干扰 $I_0$ 以及仰角与 `PFD` 掩模约束 |
+| **突发应急/高并发接入风暴** | `scenarios/emergency_storm.yaml` | 120 艘 · 2 分钟 | `AIS` + `ASM` + `VDE-TER` + `VDE-SAT` | 模拟 20 秒突发应急风暴下的四栈并发冲击，检验 `RAC` 碰撞、`ASM` 2×/3× 静默期、空闲 `LC` 借用与星地动态扩窗 |
 
 ### 第二步：配置参数
 
@@ -131,31 +149,32 @@ npm --prefix frontend run dev
    - **扫参分析视图**：顶部展示 **SLA 容量拐点** 横幅（拐点数值、是否线性插值、受限瓶颈指标、拐点处协议效率、总运行次数）；主图呈现「吞吐量双轨对比」（实测均值曲线 + 95% 置信区间阴影带 + 理论解析上限虚线 + SLA 拐点垂直标线）；下方并排展示「分组投递率 (PDR) 与 AIS 信道负载」与「端到端访问时延趋势（均值 / P95）」及其 SLA 红线。
    - **时延与折损分析**：底部两张通用图分别展示 **「端到端时延累积分布 (CDF)」**（标注 `P50` / `P95` 分位线）与 **「容量效率折损归因」**（将理论上限拆解为实际有效吞吐、协议信令与帧头开销、随机接入碰撞与退避、物理层误包与 ARQ 重传、静默期与跨系统抢占、空闲与未满载余量 6 项明细）。
 2. **`2250 时隙瀑布图`**
-   - 纵轴按 9 条射频通道分轨（AIS 1/2、CH 75/76、ASM 1/2、VDE-TER 下/上行、VDE-SAT 上/下行），横轴覆盖 1 个完整 UTC 帧（`0–2249` 时隙）。
-   - 支持右上角切换已采集的 `第 N 帧`，点击 7 色状态胶囊按事件类型筛选（成功发射、同频冲突、ARQ 重传、控制信令、强制静默期、跨系统抢占、半双工自干扰）；使用鼠标滚轮或底部滑块可缩放至单个 Hexslot（6 时隙）甚至单时隙（26.67 ms），悬停即可查看发射节点、MMSI、Link ID 与 `SINR`。
+   - 纵轴按 10 条射频通道分轨（AIS 1/2、LAIS CH 75 / CH 76、ASM 1/2、VDE-TER 下/上行、VDE-SAT 上/下行），横轴覆盖 1 个完整 UTC 帧（`0–2249` 时隙），高密场景下按时隙单元无损聚合全帧不截断。
+   - 支持右上角按 UTC 分钟切换已采集的 `第 N 帧`，点击 7 色状态胶囊按事件类型筛选（成功发射、同频冲突、ARQ 重传、控制信令、强制静默期、跨系统抢占、半双工自干扰）；使用鼠标滚轮或底部滑块可缩放至单个 Hexslot（6 时隙）甚至单时隙（26.67 ms），悬停即可查看发射节点、并发冲突统计、Link ID 与 `SINR`。
 3. **`子系统协议诊断`**
-   - 聚焦单次仿真的深度协议状态：顶部 4 张统计卡列出 AIS 双信道负载、120 NM 意定复用与 Class B SO 拥塞帧、ASM 静默期触发与 50+22 限流拦截、VDE-TER 空闲 LC 借用与 ACM 调阶次数；
-   - 下方展示 **「VDE-TER 自适应编码调制 (ACM) 分布」**（各 Link ID 突发分布及 `#92` 短消息 PDR、船间中继/直连统计）与 **「VDE-SAT 600 km 低轨卫星仰角与链路质量 / PFD 余量」** 双轴曲线（含 PFD 钳位与 `#37/#38` 统计）。
+   - 聚焦单次仿真的深度协议状态：顶部统计卡列出 AIS 双信道负载与意定复用、LAIS 长距 Msg 27（CH 75 / CH 76）、ASM 卫星上行（Link ID 4）与静默/限流、VDE-TER 空闲 LC 借用与 ACM 调阶次数；
+   - 下方展示 **「VDE-TER 自适应编码调制 (ACM) 分布」**、**「VDE-SAT 上/下行 Link ID 与消息类型分布」** 与 **「VDE-SAT 600 km 低轨卫星仰角与链路质量 / PFD 余量」** 双轴曲线。
 4. **`实验报告与数据导出`**
    - 自动加载后端生成的 `Markdown` 工程实验报告在线预览，可点击 **`查看原始 JSON 数据`** / **`查看 Markdown 报告`** 随时切换。
    - 点击本页右上角或页面顶栏右侧的导出按钮组 **`CSV`** / **`JSON`** / **`Markdown`**，即可一键下载对应格式文件到本地。
 
 ---
 
-## 自定义场景（YAML / JSON）指南
+## 自定义场景（可视化编辑器 & YAML / JSON）指南
 
-除了在左侧表单微调参数，你还可以通过以下两种方式定义完整场景：
+除了在左侧表单微调参数，还可以通过工作台内置的 **6 模块可视化场景编辑器** 或 **YAML / JSON 源码弹窗** 持久化管理自定义场景（开发模式落盘至 `scenarios/custom/<id>.yaml`，桌面打包模式自动隔离持久化至用户可写数据目录）：
 
-### 方式一：在 Web 工作台直接导入与校验
+### 方式一：工作台可视化新建、编辑与持久化
 
-1. 点击左侧栏「预设仿真场景」右上角的 **`YAML / JSON 配置`** 按钮。
-2. 在弹窗文本框中编辑当前场景，或直接粘贴自定义 YAML / JSON 文本。
-3. 点击 **`校验配置`**，后端将依据 `ScenarioConfig` Schema 执行严格校验；若有字段拼写或取值越界，会逐条列出精确错误路径。
-4. 提示「配置校验通过」后，点击 **`应用到工作台`** 即可立即开始仿真或扫参。
+1. 在左侧栏点击 **`+ 新建场景`** 或选中任意场景后点击 **`完整编辑器`** / **`另存为自定义`**。
+2. 在 6 模块可视化编辑器中配置基础模式、海域拓扑（支持岸站与 600 km LEO 卫星增删改）、子系统协议、业务流量、物理层/SLA，或切换至「YAML / JSON 源码」页双向同步编辑。
+3. 启用原本关闭的子系统时，工作台会自动补齐合理的默认到达率与必需基础设施（岸站/卫星）防坑。
+4. 点击保存后，自定义场景将持久化展示在左侧「我的自定义场景」列表中（4 大内置预设保持只读保护）。
 
-### 方式二：新增为本地预设文件
+### 方式二：YAML / JSON 校验导入
 
-在仓库 `scenarios/` 目录下新建 `<your_scene>.yaml` 文件（建议文件名与配置中的 `id` 一致），刷新前端页面后，后端 `GET /api/v1/scenarios` 会自动发现并在「预设仿真场景」中展示为新卡片。
+1. 点击左侧栏 **`YAML`** 快捷入口，粘贴或编辑 YAML / JSON 文本。
+2. 点击 **`校验配置`**，后端按 `ScenarioConfig` Schema 执行严格校验并逐条提示错误路径，通过后应用到工作台或另存为自定义场景。
 
 ### 精简 YAML 场景示例
 
@@ -236,7 +255,7 @@ sla:
   max_p95_latency_s: 10.0         # 最大 P95 时延（秒）
   max_ais_channel_load: 0.50      # AIS 信道安全负载红线
 
-capture_waterfall_frames: 1       # 采集用于 2250 时隙瀑布图的 UTC 帧数（0–5）
+capture_waterfall_frames: null    # 默认 null 自动采集全部仿真帧（上限 12 帧），设为 0 关闭采集
 ```
 
 > 更多卫星轨道（`leo_satellites`）与突发风暴（`storm_start_slot` / `storm_end_slot` / `storm_msgs_per_vessel`）字段示例，可直接参考 `scenarios/open_ocean_sat.yaml` 与 `scenarios/emergency_storm.yaml`。
@@ -251,9 +270,12 @@ capture_waterfall_frames: 1       # 采集用于 2250 时隙瀑布图的 UTC 帧
 
 | 方法与路径 | 用途说明 |
 | :--- | :--- |
-| `GET /api/v1/health` | 健康检查，返回版本与所依据的 ITU 标准列表 |
-| `GET /api/v1/scenarios` | 获取内置预设场景摘要与已注册插件目录 |
-| `GET /api/v1/scenarios/{scenario_id}?format=json\|yaml` | 获取指定预设场景的完整 JSON 或 YAML 配置 |
+| `GET /api/health` / `GET /api/v1/health` | 健康检查，返回版本与所依据的 ITU 标准列表 |
+| `GET /api/v1/scenarios` | 获取内置预设（`builtin`）、用户自定义场景（`custom`）与已注册插件目录 |
+| `GET /api/v1/scenarios/{scenario_id}?format=json\|yaml` | 获取指定预设或自定义场景的完整 JSON 或 YAML 配置 |
+| `POST /api/v1/scenarios/custom` | 新建并持久化用户自定义场景（拒绝覆盖只读内置预设与非法路径 ID） |
+| `PUT /api/v1/scenarios/custom/{scenario_id}` | 更新已有用户自定义场景 |
+| `DELETE /api/v1/scenarios/custom/{scenario_id}` | 删除已有用户自定义场景 |
 | `POST /api/v1/scenarios/validate` | 校验并规范化自定义 YAML / JSON 场景文本 |
 | `POST /api/v1/analytics/bounds` | 实时计算给定配置下各子系统的 ITU 理论解析上限 |
 | `POST /api/v1/simulations/run` | 提交异步单次仿真任务，返回 `job_id` |
@@ -276,6 +298,36 @@ capture_waterfall_frames: 1       # 采集用于 2250 时隙瀑布图的 UTC 帧
 | `BaseTrafficGenerator` | `traffic` | 短消息与长报文会话的业务到达分布生成 | `poisson`、`periodic`、`burst_storm` |
 
 **扩展思路**：继承上述任意基类实现抽象方法，调用 `DEFAULT_PLUGIN_REGISTRY.register("<category>", "<my_plugin>", MyPluginClass)` 完成注册，并确保应用启动时导入该模块（如在 `backend/src/vdes_sim/api/routes.py` 中引入）。注册完成后，即可在 YAML 场景配置和 Web 工作台下拉菜单中直接选用。
+
+---
+
+## 桌面端打包与双端自动化发布（macOS & Windows）
+
+项目采用 **Electron 桌面壳 + PyInstaller (`onedir`) 后端 Sidecar + FastAPI 单源静态 SPA 托管** 架构。由于 PyInstaller 依赖目标操作系统的原生二进制编译环境，提供本地一键脚本与 GitHub Actions 双端矩阵两种构建途径：
+
+### 本地一键构建
+
+- **macOS 本地打包**（自动执行依赖同步 → 图标生成 → 前端构建 → PyInstaller `onedir` 编译 → 真实冻结产物冒烟测试含多进程 Sweep → Electron `.dmg` & `.zip` 打包至 `release/`）：
+  ```bash
+  bash scripts/build_mac.sh             # 默认适配本机架构（arm64）
+  bash scripts/build_mac.sh --arch x64  # Intel Mac 指定 x64
+  ```
+- **Windows 本地打包**（在 Windows PowerShell 中执行，自动产出 NSIS `.exe` 安装包与便携 `.zip` 至 `release\`）：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\build_win.ps1
+  ```
+
+### GitHub Actions 双端云端构建（`.github/workflows/build-desktop.yml`）
+
+工作流内置 `macos-latest (arm64)` 与 `windows-latest (x64)` 矩阵，在双端自动完成全量单测 → 前端构建 → PyInstaller 打包 → **真实冻结产物冒烟测试** → Electron 打包：
+
+1. **手动触发产出 Artifacts**：进入仓库 **[Actions → Build Desktop Installers (macOS & Windows)](https://github.com/Zmovy/vdes-simulator/actions/workflows/build-desktop.yml)** 点击 **Run workflow**，完成后下载双端安装包。
+2. **推送版本标签自动发布 GitHub Release**：
+   ```bash
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+   双端构建与冒烟验证通过后，自动创建对应版本的 [GitHub Release](https://github.com/Zmovy/vdes-simulator/releases) 并附上 macOS (`.dmg` / `.zip`) 与 Windows (`.exe` / `.zip`) 全部产物。
 
 ---
 
@@ -327,7 +379,7 @@ npm --prefix frontend run build
 | [`AGENTS.md`](AGENTS.md) | AI 协作工程宪章、严格 TDD 铁律、Git 提交规范与建模红线 |
 | [`SPEC.md`](SPEC.md) | ITU-R M.2092-2 / M.1371-6 协议常量表、状态机规则、物理层公式、理论解析上限与 SLA 定义 |
 | [`DESIGN.md`](DESIGN.md) | 后端分层架构、5 阶段时隙步进 DES 内核、耦合仲裁接口、ABC 插件与 API 契约 |
-| [`IMPLEMENT.md`](IMPLEMENT.md) | Phase 0–7 分阶段任务拆解、核心文件路径、TDD 用例清单与验收命令 |
+| [`IMPLEMENT.md`](IMPLEMENT.md) | Phase 0–8 分阶段任务拆解、核心文件路径、TDD 用例清单与验收命令 |
 | [`PROCESS.md`](PROCESS.md) | 全阶段交付记录、测试覆盖率账本、关键工程决策与已知限制 |
 | `docs/standards/` | 国际标准 PDF 原件（ITU-R M.2092-2 与 M.1371-6，只读事实基准） |
 
