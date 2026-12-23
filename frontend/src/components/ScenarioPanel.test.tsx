@@ -211,8 +211,8 @@ const BOUNDS: AnalyticalBoundsSummary = {
   },
 };
 
-describe("ScenarioPanel", () => {
-  it("renders all 4 preset scenarios and triggers selection callback", () => {
+describe("ScenarioPanel 中文配置面板", () => {
+  it("渲染 4 个紧凑预设场景卡片、不含内部文档编号且支持切换", () => {
     const onSelectPreset = vi.fn();
     render(
       <ScenarioPanel
@@ -236,6 +236,8 @@ describe("ScenarioPanel", () => {
       />
     );
 
+    expect(screen.getByText("预设仿真场景")).toBeInTheDocument();
+    expect(screen.queryByText(/SPEC §/i)).not.toBeInTheDocument();
     expect(screen.getByText("繁忙港口/海峡近岸高密区")).toBeInTheDocument();
     expect(screen.getByText("近海/离岸过渡区")).toBeInTheDocument();
     expect(screen.getByText("远洋开阔海域卫星覆盖")).toBeInTheDocument();
@@ -245,7 +247,7 @@ describe("ScenarioPanel", () => {
     expect(onSelectPreset).toHaveBeenCalledWith("open_ocean_sat");
   });
 
-  it("toggles standalone/coupled mode, idle LC borrowing, and M.2092-2 #37/#38 switches", () => {
+  it("支持全栈耦合/单子系统独立模式切换，以及展开高级协议区切换空闲 LC 借用与 #37/#38 开关", () => {
     let current = structuredClone(BASE_SCENARIO);
     const onUpdateScenario = vi.fn((updater: (prev: ScenarioConfig) => ScenarioConfig) => {
       current = updater(current);
@@ -273,8 +275,8 @@ describe("ScenarioPanel", () => {
       />
     );
 
-    // Switch to Standalone mode
-    fireEvent.click(screen.getByRole("button", { name: /Standalone/i }));
+    // 切换至单子系统独立模式
+    fireEvent.click(screen.getByRole("button", { name: /单子系统独立模式/i }));
     expect(current.mode).toBe("standalone");
     expect(current.standalone_subsystem).toBe("ais");
 
@@ -300,18 +302,21 @@ describe("ScenarioPanel", () => {
       />
     );
 
-    // Select standalone subsystem VDE-TER
-    const standaloneSelect = screen.getByLabelText(/Standalone Subsystem/i);
+    // 选择目标独立子系统 VDE-TER
+    const standaloneSelect = screen.getByLabelText(/独立仿真子系统/i);
     fireEvent.change(standaloneSelect, { target: { value: "vde_ter" } });
     expect(current.standalone_subsystem).toBe("vde_ter");
 
-    // Toggle VDE-TER idle LC borrowing (§ A4-4.25)
-    const borrowingToggle = screen.getByLabelText(/Idle LC Borrowing/i);
+    // 展开默认折叠的“子系统与高级协议参数”
+    fireEvent.click(screen.getByRole("button", { name: /子系统与高级协议参数/i }));
+
+    // 切换 VDE-TER 空闲 LC 借用开关
+    const borrowingToggle = screen.getByLabelText(/空闲 LC 借用作 RAC/i);
     fireEvent.click(borrowingToggle);
     expect(current.vde_ter.enable_idle_lc_borrowing).toBe(true);
 
-    // Toggle VDE-SAT M.2092-2 #37/#38 variable short messages
-    const varShortToggle = screen.getByLabelText(/#37\/#38 Variable Short/i);
+    // 切换 VDE-SAT #37/#38 变长短消息开关
+    const varShortToggle = screen.getByLabelText(/#37\/#38 变长短消息/i);
     fireEvent.click(varShortToggle);
     expect(current.vde_sat.enable_variable_short_messages).toBe(true);
   });

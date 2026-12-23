@@ -1,17 +1,18 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   CapacityDualTrackChart,
   buildCapacityDualTrackOption,
+  buildSingleRunComparisonOption,
 } from "./CapacityDualTrackChart";
-import { buildEfficiencyLossOption } from "./EfficiencyLossChart";
+import { EfficiencyLossChart, buildEfficiencyLossOption } from "./EfficiencyLossChart";
 import { buildLatencyCdfOption } from "./LatencyCdfChart";
 import {
   DiagnosticsCharts,
   buildVdeSatElevationOption,
   buildVdeTerAcmOption,
 } from "./DiagnosticsCharts";
-import type { ProtocolDiagnostics, SweepResult } from "../api/types";
+import type { ProtocolDiagnostics, SimulationResult, SweepResult } from "../api/types";
 
 vi.mock("echarts", () => ({
   init: vi.fn(() => ({
@@ -20,6 +21,56 @@ vi.mock("echarts", () => ({
     dispose: vi.fn(),
   })),
 }));
+
+const MOCK_BOUNDS = {
+  ais: {
+    num_channels: 2,
+    total_slots_per_min: 4500,
+    reporting_interval_s: 10,
+    ideal_throughput_kbps: 12.6,
+    max_vessels_no_reuse: 750,
+    sla_load_fraction: 0.5,
+    sla_max_vessels: 375,
+    ratdma_aloha_slots_per_min: 1655.46,
+    ratdma_per_vessel_slot_cap: 20,
+  },
+  asm: {
+    link_id: 7,
+    num_channels: 2,
+    burst_slots: 3,
+    app_payload_bits_per_burst: 968,
+    ideal_throughput_kbps: 24.2,
+    aloha_throughput_kbps: 8.9,
+    channel_load: 0.05,
+    quiet_time_multiplier: 1,
+    single_vessel_max_kbps: 0.15,
+  },
+  vde_ter: {
+    link_id: 19,
+    duplex: true,
+    enable_idle_lc_borrowing: false,
+    dc_slots_per_min: 1750,
+    net_payload_bytes_per_slot: 684,
+    unidirectional_throughput_kbps: 159.6,
+    total_throughput_kbps: 319.2,
+    rac_slots_per_min: 300,
+    rac_aloha_msgs_per_min: 110.36,
+  },
+  vde_sat: {
+    ul_link_id: 24,
+    dl_long_link_id: 27,
+    dl_short_link_id: 34,
+    rac_link_id: 20,
+    half_duplex: true,
+    dc_slots_per_min: 1260,
+    uplink_throughput_kbps: 51.97,
+    downlink_throughput_kbps: 24.52,
+    rac_slots_per_min: 537,
+    rac_opportunities_per_min: 105,
+    rac_aloha_msgs_per_min: 38.63,
+    rac_15min_per_vessel_limit: 3,
+  },
+};
 
 const MOCK_SWEEP_RESULT: SweepResult = {
   scenario_id: "port_dense",
@@ -82,55 +133,7 @@ const MOCK_SWEEP_RESULT: SweepResult = {
     interpolated: true,
     efficiency_ratio_at_knee: 0.562,
   },
-  theoretical_bounds: {
-    ais: {
-      num_channels: 2,
-      total_slots_per_min: 4500,
-      reporting_interval_s: 10,
-      ideal_throughput_kbps: 12.6,
-      max_vessels_no_reuse: 750,
-      sla_load_fraction: 0.5,
-      sla_max_vessels: 375,
-      ratdma_aloha_slots_per_min: 1655.46,
-      ratdma_per_vessel_slot_cap: 20,
-    },
-    asm: {
-      link_id: 7,
-      num_channels: 2,
-      burst_slots: 3,
-      app_payload_bits_per_burst: 968,
-      ideal_throughput_kbps: 24.2,
-      aloha_throughput_kbps: 8.9,
-      channel_load: 0.05,
-      quiet_time_multiplier: 1,
-      single_vessel_max_kbps: 0.15,
-    },
-    vde_ter: {
-      link_id: 19,
-      duplex: true,
-      enable_idle_lc_borrowing: false,
-      dc_slots_per_min: 1750,
-      net_payload_bytes_per_slot: 684,
-      unidirectional_throughput_kbps: 159.6,
-      total_throughput_kbps: 319.2,
-      rac_slots_per_min: 300,
-      rac_aloha_msgs_per_min: 110.36,
-    },
-    vde_sat: {
-      ul_link_id: 24,
-      dl_long_link_id: 27,
-      dl_short_link_id: 34,
-      rac_link_id: 20,
-      half_duplex: true,
-      dc_slots_per_min: 1260,
-      uplink_throughput_kbps: 51.97,
-      downlink_throughput_kbps: 24.52,
-      rac_slots_per_min: 537,
-      rac_opportunities_per_min: 105,
-      rac_aloha_msgs_per_min: 38.63,
-      rac_15min_per_vessel_limit: 3,
-    },
-  },
+  theoretical_bounds: MOCK_BOUNDS,
   representative_attribution: {
     theoretical_upper_bound_kbps: 356.0,
     measured_throughput_kbps: 198.5,
@@ -150,57 +153,176 @@ const MOCK_SWEEP_RESULT: SweepResult = {
   representative_waterfall: null,
 };
 
-describe("CapacityDualTrackChart & companion analytics options", () => {
-  it("maps theoretical upper bound dashed line, 95% CI band, and SLA knee annotation to ECharts option", () => {
+const MOCK_SIM_RESULT: SimulationResult = {
+  scenario_id: "port_dense",
+  scenario_name: "繁忙港口/海峡近岸高密区",
+  mode: "coupled",
+  seed: 42,
+  duration_frames: 2,
+  total_slots: 4500,
+  num_vessels: 120,
+  overall: {
+    pdr: 0.96,
+    throughput_kbps: 92.4,
+    latency_avg_s: 1.2,
+    latency_p50_s: 0.9,
+    latency_p95_s: 3.1,
+    latency_p99_s: 4.5,
+    ais_channel_load: 0.22,
+    preempted_count: 3,
+    self_interference_blocked_count: 8,
+    total_tx_bursts: 1400,
+    total_rx_collisions: 20,
+  },
+  subsystems: {
+    ais: {
+      subsystem: "ais",
+      tx_bursts: 600,
+      rx_attempts: 600,
+      rx_decoded: 590,
+      rx_collisions: 10,
+      rx_captured: 4,
+      pdr: 0.983,
+      throughput_kbps: 3.2,
+      channel_load: 0.22,
+      latency_avg_s: 0.3,
+      latency_p50_s: 0.2,
+      latency_p95_s: 0.8,
+      latency_p99_s: 1.1,
+      preempted_count: 0,
+      self_interference_blocked_count: 0,
+    },
+    vde_ter: {
+      subsystem: "vde_ter",
+      tx_bursts: 800,
+      rx_attempts: 800,
+      rx_decoded: 760,
+      rx_collisions: 10,
+      rx_captured: 2,
+      pdr: 0.95,
+      throughput_kbps: 89.2,
+      channel_load: 0.45,
+      latency_avg_s: 1.5,
+      latency_p50_s: 1.1,
+      latency_p95_s: 3.4,
+      latency_p99_s: 4.6,
+      preempted_count: 3,
+      self_interference_blocked_count: 8,
+    },
+  },
+  theoretical_bounds: MOCK_BOUNDS,
+  efficiency_attribution: MOCK_SWEEP_RESULT.representative_attribution!,
+  latency_cdf: MOCK_SWEEP_RESULT.representative_latency_cdf,
+  waterfall: { captured_frames: [0], lanes: ["ais1", "vde_ter_lower"], events: [] },
+  diagnostics: {
+    ais_load_ch1: 0.24,
+    ais_load_ch2: 0.22,
+    ais_class_b_so_congested_frames: 0,
+    ais_intentional_reuse_count: 3,
+    ais_msg27_tx_count: 18,
+    asm_load_ch1: 0.11,
+    asm_load_ch2: 0.09,
+    asm_quiet_time_triggers: 14,
+    asm_rate_limit_blocks: 1,
+    vde_ter_acm_link_changes: 5,
+    vde_ter_borrowed_lc_rac_tx: 42,
+    vde_ter_short_92_pdr: 0.96,
+    vde_ter_long_sessions_completed: 8,
+    vde_ter_s2s_relayed: 3,
+    vde_ter_s2s_direct: 2,
+    vde_ter_link_id_counts: { "17": 12, "18": 25, "19": 60 },
+    vde_sat_pfd_clamped_tx: 43,
+    vde_sat_rac_rate_limited: 2,
+    vde_sat_ul_var_short_tx: 19,
+    vde_sat_ul_sessions_completed: 4,
+    vde_sat_dl_sessions_completed: 6,
+    vde_sat_elevation_samples: [
+      { time_s: 0, elevation_deg: 25.0, c_n0_i0_db_hz: 47.5, pfd_margin_db: 0.4, link_id: 26 },
+      { time_s: 120, elevation_deg: 55.0, c_n0_i0_db_hz: 52.1, pfd_margin_db: -0.8, link_id: 27 },
+    ],
+  },
+};
+
+describe("CapacityDualTrackChart 与配套中文图表配置", () => {
+  it("将理论解析上限虚线、95% 置信区间带与中文 SLA 容量拐点正确映射至 ECharts", () => {
     const option = buildCapacityDualTrackOption(MOCK_SWEEP_RESULT);
     const series = (option.series as Array<Record<string, unknown>>) ?? [];
 
-    // 95% CI lower base + upper band area
-    const ciBase = series.find((s) => s.name === "95% CI Lower");
-    const ciBand = series.find((s) => s.name === "95% CI Band");
+    const ciBase = series.find((s) => s.name === "95% 置信下界");
+    const ciBand = series.find((s) => s.name === "95% 置信区间");
     expect(ciBase).toBeDefined();
     expect(ciBand).toBeDefined();
     expect((ciBase?.data as number[])[0]).toBeCloseTo(108.1, 2);
     expect((ciBand?.data as number[])[0]).toBeCloseTo(116.7 - 108.1, 2);
 
-    // Empirical mean curve
-    const meanSeries = series.find((s) => s.name === "Empirical Goodput (Mean)");
+    const meanSeries = series.find((s) => s.name === "实测有效吞吐均值");
     expect(meanSeries).toBeDefined();
     expect(meanSeries?.data).toEqual([112.4, 198.5, 221.0]);
 
-    // Theoretical analytical upper bound dashed line
-    const theoSeries = series.find((s) => s.name === "Theoretical Upper Bound");
+    const theoSeries = series.find((s) => s.name === "理论解析上限");
     expect(theoSeries).toBeDefined();
     expect((theoSeries?.lineStyle as Record<string, unknown>)?.type).toBe("dashed");
     expect((theoSeries?.data as number[])[0]).toBeCloseTo(356.0, 1);
 
-    // SLA capacity knee vertical markLine
     const markLineData = ((meanSeries?.markLine as Record<string, unknown>)?.data ??
       []) as Array<Record<string, unknown>>;
     const kneeLine = markLineData.find((item) =>
-      String((item.label as Record<string, unknown>)?.formatter ?? "").includes("SLA Knee")
+      String((item.label as Record<string, unknown>)?.formatter ?? "").includes("SLA 拐点")
     );
     expect(kneeLine).toBeDefined();
     expect(String((kneeLine?.label as Record<string, unknown>)?.formatter)).toContain("157.69");
-    expect(String((kneeLine?.label as Record<string, unknown>)?.formatter)).toContain("pdr");
+    expect(String((kneeLine?.label as Record<string, unknown>)?.formatter)).toContain("分组投递率");
   });
 
-  it("renders SLA knee banner and dual-track chart panels in DOM", () => {
+  it("单次仿真柱图限制最大柱宽并支持线性/对数坐标切换", () => {
+    const linearOpt = buildSingleRunComparisonOption(MOCK_SIM_RESULT, "linear");
+    const linearSeries = (linearOpt.series as Array<Record<string, unknown>>) ?? [];
+    expect(linearSeries[0]?.barMaxWidth).toBeLessThanOrEqual(32);
+    expect((linearOpt.yAxis as Record<string, unknown>).type).toBe("value");
+
+    const logOpt = buildSingleRunComparisonOption(MOCK_SIM_RESULT, "log");
+    expect((logOpt.yAxis as Record<string, unknown>).name).toContain("对数");
+    const logSeries = (logOpt.series as Array<Record<string, unknown>>) ?? [];
+    const logFirstData = (logSeries[0]?.data as Array<{ value: number }>) ?? [];
+    // All positive values including < 1 kbps stay strictly above the 0.1 kbps floor (value > 0)
+    expect(logFirstData[0]?.value).toBeGreaterThan(0);
+
+    render(<CapacityDualTrackChart sweepResult={null} simulationResult={MOCK_SIM_RESULT} />);
+    expect(screen.getByText(/单次仿真双轨对比/i)).toBeInTheDocument();
+    const logBtn = screen.getByRole("button", { name: /对数坐标/i });
+    fireEvent.click(logBtn);
+    expect(screen.getAllByText(/利用率/i).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("渲染中文 SLA 容量拐点横幅与双轨图表标题", () => {
     render(<CapacityDualTrackChart sweepResult={MOCK_SWEEP_RESULT} simulationResult={null} />);
-    expect(screen.getByText(/SLA Capacity Knee/i)).toBeInTheDocument();
+    expect(screen.getByText(/SLA 容量拐点/i)).toBeInTheDocument();
     expect(screen.getByText(/157\.69/)).toBeInTheDocument();
-    expect(screen.getByText(/Dual-Track Throughput/i)).toBeInTheDocument();
-    expect(screen.getByText(/PDR & AIS Channel Load/i)).toBeInTheDocument();
+    expect(screen.getByText(/吞吐量双轨对比/i)).toBeInTheDocument();
+    expect(screen.getByText(/分组投递率 \(PDR\) 与 AIS 信道负载/i)).toBeInTheDocument();
   });
 
-  it("builds efficiency loss attribution and latency CDF options accurately", () => {
+  it("效率折损归因图完整展示中文图例、具体速率与占比，且时延 CDF 右侧留白充足防裁切", () => {
     const effOpt = buildEfficiencyLossOption(MOCK_SWEEP_RESULT.representative_attribution!);
     const effSeries = (effOpt.series as Array<Record<string, unknown>>) ?? [];
-    expect(effSeries.length).toBeGreaterThanOrEqual(6);
-    expect(effSeries.map((s) => s.name)).toContain("Measured Goodput");
-    expect(effSeries.map((s) => s.name)).toContain("Collisions & Backoff");
+    expect(effSeries.length).toBe(6);
+    expect(effSeries.map((s) => s.name)).toContain("实际有效吞吐");
+    expect(effSeries.map((s) => s.name)).toContain("随机接入碰撞与退避");
+
+    render(<EfficiencyLossChart attribution={MOCK_SWEEP_RESULT.representative_attribution!} />);
+    expect(screen.getByText("容量效率折损归因")).toBeInTheDocument();
+    expect(screen.queryByText(/SPEC §/i)).not.toBeInTheDocument();
+    expect(screen.getByText("实际有效吞吐")).toBeInTheDocument();
+    expect(screen.getByText("协议信令与帧头开销")).toBeInTheDocument();
+    expect(screen.getByText("随机接入碰撞与退避")).toBeInTheDocument();
+    expect(screen.getByText("物理层误包与 ARQ 重传")).toBeInTheDocument();
+    expect(screen.getByText("静默期与跨系统抢占")).toBeInTheDocument();
+    expect(screen.getByText("空闲与未满载余量")).toBeInTheDocument();
+    expect(screen.getByText(/198\.50 kbps/)).toBeInTheDocument();
 
     const cdfOpt = buildLatencyCdfOption(MOCK_SWEEP_RESULT.representative_latency_cdf);
+    const cdfGrid = cdfOpt.grid as Record<string, number>;
+    expect(cdfGrid.right).toBeGreaterThanOrEqual(56);
     const cdfSeries = (cdfOpt.series as Array<Record<string, unknown>>) ?? [];
     expect(cdfSeries[0]?.data).toEqual([
       [0.5, 20],
@@ -210,37 +332,15 @@ describe("CapacityDualTrackChart & companion analytics options", () => {
     ]);
   });
 
-  it("builds VDE-TER ACM and VDE-SAT LEO elevation/PFD diagnostic chart options", () => {
-    const diag: ProtocolDiagnostics = {
-      ais_load_ch1: 0.24,
-      ais_load_ch2: 0.22,
-      ais_class_b_so_congested_frames: 0,
-      ais_intentional_reuse_count: 3,
-      ais_msg27_tx_count: 18,
-      asm_load_ch1: 0.11,
-      asm_load_ch2: 0.09,
-      asm_quiet_time_triggers: 14,
-      asm_rate_limit_blocks: 1,
-      vde_ter_acm_link_changes: 5,
-      vde_ter_borrowed_lc_rac_tx: 42,
-      vde_ter_short_92_pdr: 0.96,
-      vde_ter_long_sessions_completed: 8,
-      vde_ter_s2s_relayed: 3,
-      vde_ter_s2s_direct: 2,
-      vde_ter_link_id_counts: { "17": 12, "18": 25, "19": 60 },
-      vde_sat_pfd_clamped_tx: 43,
-      vde_sat_rac_rate_limited: 2,
-      vde_sat_ul_var_short_tx: 19,
-      vde_sat_ul_sessions_completed: 4,
-      vde_sat_dl_sessions_completed: 6,
-      vde_sat_elevation_samples: [
-        { time_s: 0, elevation_deg: 25.0, c_n0_i0_db_hz: 47.5, pfd_margin_db: 0.4, link_id: 26 },
-        { time_s: 120, elevation_deg: 55.0, c_n0_i0_db_hz: 52.1, pfd_margin_db: -0.8, link_id: 27 },
-      ],
-    };
+  it("构建 VDE-TER ACM 与 VDE-SAT LEO 仰角/PFD 中文协议诊断图表", () => {
+    const diag: ProtocolDiagnostics = MOCK_SIM_RESULT.diagnostics;
 
     const terOpt = buildVdeTerAcmOption(diag.vde_ter_link_id_counts);
-    expect((terOpt.xAxis as Record<string, unknown>).data).toEqual(["LID 17", "LID 18", "LID 19"]);
+    expect((terOpt.xAxis as Record<string, unknown>).data).toEqual([
+      "Link ID 17",
+      "Link ID 18",
+      "Link ID 19",
+    ]);
 
     const satOpt = buildVdeSatElevationOption(diag.vde_sat_elevation_samples);
     const satSeries = (satOpt.series as Array<Record<string, unknown>>) ?? [];
@@ -250,6 +350,6 @@ describe("CapacityDualTrackChart & companion analytics options", () => {
 
     render(<DiagnosticsCharts diagnostics={diag} />);
     expect(screen.getByText(/42 \/ 5/)).toBeInTheDocument();
-    expect(screen.getByText(/PFD Clamped: 43/i)).toBeInTheDocument();
+    expect(screen.getByText(/PFD 钳位 43 次/i)).toBeInTheDocument();
   });
 });

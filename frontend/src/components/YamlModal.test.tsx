@@ -5,8 +5,8 @@ import type { ScenarioConfig, ScenarioValidationResult } from "../api/types";
 
 const SAMPLE_SCENARIO: ScenarioConfig = {
   id: "custom_port",
-  name: "Custom Port Test",
-  description: "Validated custom scenario",
+  name: "自定义港区测试场景",
+  description: "已校验自定义场景",
   mode: "coupled",
   standalone_subsystem: null,
   duration_frames: 2,
@@ -109,8 +109,8 @@ const SAMPLE_SCENARIO: ScenarioConfig = {
   capture_waterfall_frames: 1,
 };
 
-describe("YamlModal", () => {
-  it("displays validation errors for invalid YAML/JSON and keeps Apply disabled", async () => {
+describe("YamlModal 中文配置校验弹窗", () => {
+  it("非法 YAML/JSON 显示校验错误并禁用应用按钮", async () => {
     const onValidate = vi.fn(
       async (): Promise<ScenarioValidationResult> => ({
         valid: false,
@@ -130,11 +130,11 @@ describe("YamlModal", () => {
       />
     );
 
-    const textarea = screen.getByLabelText(/Scenario YAML \/ JSON/i);
+    const textarea = screen.getByLabelText(/场景配置文本/i);
     fireEvent.change(textarea, {
       target: { value: "id: broken\ntopology:\n  num_vessels: 0" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Validate/i }));
+    fireEvent.click(screen.getByRole("button", { name: /校验配置/i }));
 
     await waitFor(() => {
       expect(
@@ -142,12 +142,12 @@ describe("YamlModal", () => {
       ).toBeInTheDocument();
     });
 
-    const applyBtn = screen.getByRole("button", { name: /Apply Scenario/i });
+    const applyBtn = screen.getByRole("button", { name: /应用到工作台/i });
     expect(applyBtn).toBeDisabled();
     expect(onApply).not.toHaveBeenCalled();
   });
 
-  it("validates legal YAML/JSON and applies normalized ScenarioConfig", async () => {
+  it("合法 YAML/JSON 校验通过后可应用规范化配置", async () => {
     const onValidate = vi.fn(
       async (): Promise<ScenarioValidationResult> => ({
         valid: true,
@@ -168,13 +168,13 @@ describe("YamlModal", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Validate/i }));
+    fireEvent.click(screen.getByRole("button", { name: /校验配置/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Schema Valid/i)).toBeInTheDocument();
+      expect(screen.getByText(/配置校验通过/i)).toBeInTheDocument();
     });
 
-    const applyBtn = screen.getByRole("button", { name: /Apply Scenario/i });
+    const applyBtn = screen.getByRole("button", { name: /应用到工作台/i });
     expect(applyBtn).toBeEnabled();
     fireEvent.click(applyBtn);
 

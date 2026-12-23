@@ -88,8 +88,8 @@ const MOCK_WATERFALL: WaterfallData = {
   ],
 };
 
-describe("SlotWaterfallChart", () => {
-  it("builds a 2250-slot option with all RF lanes and semantic status colors", () => {
+describe("SlotWaterfallChart 中文时隙瀑布图", () => {
+  it("构建 2250 时隙 9 通道瀑布图配置并映射 7 种语义状态", () => {
     const option = buildSlotWaterfallOption(MOCK_WATERFALL, 0);
     const xAxis = option.xAxis as Record<string, unknown>;
     const yAxis = option.yAxis as Record<string, unknown>;
@@ -98,7 +98,6 @@ describe("SlotWaterfallChart", () => {
     expect(xAxis.max).toBe(2249);
     expect((yAxis.data as string[]).length).toBe(WATERFALL_LANES.length);
 
-    // Frame 0 has 4 events (frame 1 event excluded)
     const series = (option.series as Array<Record<string, unknown>>) ?? [];
     const totalFrame0Points = series.reduce(
       (acc, s) => acc + ((s.data as unknown[] | undefined)?.length ?? 0),
@@ -106,7 +105,6 @@ describe("SlotWaterfallChart", () => {
     );
     expect(totalFrame0Points).toBe(4);
 
-    // Verify every status has a distinct semantic color and label
     const statuses = [
       "success",
       "collision",
@@ -117,22 +115,19 @@ describe("SlotWaterfallChart", () => {
       "self_interference",
     ] as const;
     for (const status of statuses) {
-      expect(WATERFALL_STATUS_META[status].color).toMatch(/^#[0-9a-fA-F]{6}$/);
       expect(WATERFALL_STATUS_META[status].label.length).toBeGreaterThan(0);
     }
   });
 
-  it("supports switching between captured frames and renders color legend items", () => {
+  it("支持中文帧切换与 7 种语义状态图例筛选", () => {
     render(<SlotWaterfallChart waterfall={MOCK_WATERFALL} />);
 
-    // Semantic legend items visible
-    expect(screen.getByText(/Success TX/i)).toBeInTheDocument();
-    expect(screen.getByText(/Collision/i)).toBeInTheDocument();
-    expect(screen.getByText(/Preempted/i)).toBeInTheDocument();
-    expect(screen.getByText(/4 events in Frame 0/i)).toBeInTheDocument();
+    expect(screen.getByText(/成功发射/i)).toBeInTheDocument();
+    expect(screen.getByText(/同频冲突/i)).toBeInTheDocument();
+    expect(screen.getByText(/跨系统抢占/i)).toBeInTheDocument();
+    expect(screen.getByText(/第 0 帧共 4 条射频事件/i)).toBeInTheDocument();
 
-    // Switch to Frame 1
-    fireEvent.click(screen.getByRole("button", { name: /Frame 1/i }));
-    expect(screen.getByText(/1 events in Frame 1/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /第 1 帧/i }));
+    expect(screen.getByText(/第 1 帧共 1 条射频事件/i)).toBeInTheDocument();
   });
 });

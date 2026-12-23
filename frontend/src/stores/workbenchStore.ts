@@ -17,6 +17,7 @@ import type {
   WorkbenchTab,
   WsJobEvent,
 } from "../api/types";
+import type { ThemeMode } from "../utils/labels";
 
 export interface ActiveJobState {
   jobId: string | null;
@@ -30,6 +31,7 @@ export interface ActiveJobState {
 }
 
 export interface WorkbenchState {
+  theme: ThemeMode;
   health: HealthResponse | null;
   backendOnline: boolean;
   loadingPresets: boolean;
@@ -41,10 +43,29 @@ export interface WorkbenchState {
   sweepConfig: SweepFormConfig;
   activeTab: WorkbenchTab;
   activeJob: ActiveJobState;
+  activeResultKind: JobKind | null;
   simulationResult: SimulationResult | null;
   sweepResult: SweepResult | null;
   markdownReport: string | null;
   lastError: string | null;
+}
+
+const THEME_STORAGE_KEY = "vdes-sim-theme";
+
+function readInitialTheme(): ThemeMode {
+  if (typeof window === "undefined") return "light";
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return "light";
+}
+
+function syncDocumentTheme(theme: ThemeMode): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.classList.toggle("dark", theme === "dark");
 }
 
 const DEFAULT_PLUGINS: PluginCatalog = {
@@ -78,8 +99,10 @@ const DEFAULT_SWEEP_BY_SCENARIO: Record<string, SweepFormConfig> = {
   },
 };
 
-function createInitialState(): WorkbenchState {
+function createInitialState(theme: ThemeMode = readInitialTheme()): WorkbenchState {
+  syncDocumentTheme(theme);
   return {
+    theme,
     health: null,
     backendOnline: false,
     loadingPresets: false,
@@ -104,6 +127,7 @@ function createInitialState(): WorkbenchState {
       error: null,
       livePoints: [],
     },
+    activeResultKind: null,
     simulationResult: null,
     sweepResult: null,
     markdownReport: null,
@@ -160,10 +184,24 @@ class WorkbenchStore {
     this.activeSocket?.close();
     this.activeSocket = null;
     this.boundsRequestSeq = 0;
-    this.state = createInitialState();
+    this.state = createInitialState("light");
     for (const listener of this.listeners) {
       listener();
     }
+  }
+
+  setTheme(theme: ThemeMode): void {
+    syncDocumentTheme(theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage access errors
+    }
+    this.setState((prev) => ({ ...prev, theme }));
+  }
+
+  toggleTheme(): void {
+    this.setTheme(this.state.theme === "light" ? "dark" : "light");
   }
 
   setActiveTab(tab: WorkbenchTab): void {
@@ -311,7 +349,10 @@ class WorkbenchStore {
     const values = parseSweepValues(this.state.sweepConfig.valuesInput);
     const seeds = parseSweepSeeds(this.state.sweepConfig.seedsInput);
     if (values.length === 0) {
-      this.setState((prev) => ({ ...prev, lastError: "Sweep values cannot be empty" }));
+      this.setState((prev) => ({
+        ...prev,
+        lastError: "扫描取值列表不能为空，请输入至少一个数值（逗号分隔）。",
+      }));
       return;
     }
 
@@ -400,17 +441,16 @@ class WorkbenchStore {
           this.activeSocket = null;
           this.setState((prev) => ({
             ...prev,
-            lastError: ev.error ?? "Job execution failed",
+            lastError: ev.error ?? "仿真任务执行失败",
             activeJob: {
               ...prev.activeJob,
               status: "failed",
-              error: ev.error ?? "Job execution failed",
+              error: ev.error ?? "仿真任务执行失败",
             },
           }));
         }
       },
       onError: () => {
-        // Fallback polling if WS drops unexpectedly
         void this.fetchCompletedJob(jobId, kind);
       },
     });
@@ -422,6 +462,7 @@ class WorkbenchStore {
       if (record.status === "completed" && record.result) {
         this.setState((prev) => ({
           ...prev,
+          activeResultKind: kind,
           activeJob: {
             ...prev.activeJob,
             status: "completed",

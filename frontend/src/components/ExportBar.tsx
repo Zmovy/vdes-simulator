@@ -7,15 +7,15 @@ export interface ExportBarProps {
 
 export function ExportBar({ disabled, onExport }: ExportBarProps) {
   const btnClass =
-    "px-2.5 py-1 text-xs font-mono rounded border transition-colors " +
+    "px-2.5 py-1 text-xs font-medium rounded-md border transition-colors tabular-nums " +
     (disabled
-      ? "border-slate-800 bg-slate-900/50 text-slate-600 cursor-not-allowed"
-      : "border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-500 hover:text-sky-300");
+      ? "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-slate-400 dark:text-slate-600 cursor-not-allowed"
+      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-300");
 
   return (
-    <div className="flex items-center gap-1.5" role="group" aria-label="Export job artifacts">
-      <span className="text-[11px] uppercase tracking-wider text-slate-500 mr-1 hidden sm:inline">
-        Export
+    <div className="flex items-center gap-1.5" role="group" aria-label="导出实验数据">
+      <span className="text-xs text-slate-500 dark:text-slate-400 mr-0.5 hidden sm:inline">
+        导出
       </span>
       <button type="button" disabled={disabled} onClick={() => onExport("csv")} className={btnClass}>
         CSV

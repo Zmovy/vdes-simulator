@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import type { EChartsOption } from "echarts";
 import type { SlotWaterfallEvent, WaterfallData, WaterfallEventStatus } from "../api/types";
+import type { ThemeMode } from "../utils/labels";
+import { buildBaseTooltip, getChartPalette } from "./chartTheme";
 import { EChartBox } from "./EChartBox";
 
 export const WATERFALL_LANES = [
@@ -16,41 +18,64 @@ export const WATERFALL_LANES = [
 ] as const;
 
 export const WATERFALL_LANE_LABELS: Record<string, string> = {
-  ais1: "AIS 1 (161.975)",
-  ais2: "AIS 2 (162.025)",
-  ch75_76: "CH 75/76 (Msg 27)",
-  asm1: "ASM 1 (161.950)",
-  asm2: "ASM 2 (162.000)",
-  vde_ter_lower: "VDE-TER Lower",
-  vde_ter_upper: "VDE-TER Upper",
-  vde_sat_ul: "VDE-SAT UL",
-  vde_sat_dl: "VDE-SAT DL",
+  ais1: "AIS 1 (161.975 MHz)",
+  ais2: "AIS 2 (162.025 MHz)",
+  ch75_76: "CH 75/76 (长距 Msg 27)",
+  asm1: "ASM 1 (161.950 MHz)",
+  asm2: "ASM 2 (162.000 MHz)",
+  vde_ter_lower: "VDE-TER 下行/低频段",
+  vde_ter_upper: "VDE-TER 上行/高频段",
+  vde_sat_ul: "VDE-SAT 卫星上行",
+  vde_sat_dl: "VDE-SAT 卫星下行",
 };
 
 export const WATERFALL_STATUS_META: Record<
   WaterfallEventStatus,
   { label: string; color: string }
 > = {
-  success: { label: "Success TX", color: "#10b981" },
-  collision: { label: "Collision", color: "#f43f5e" },
-  retransmit: { label: "ARQ Retransmit", color: "#f59e0b" },
-  signaling: { label: "BBSC / ASC / DSCH", color: "#38bdf8" },
-  quiet: { label: "Quiet Time", color: "#94a3b8" },
-  preempted: { label: "Preempted (P1>P4)", color: "#c084fc" },
-  self_interference: { label: "Self-Interference", color: "#fb7185" },
+  success: { label: "成功发射", color: "#059669" },
+  collision: { label: "同频冲突", color: "#dc2626" },
+  retransmit: { label: "ARQ 重传", color: "#d97706" },
+  signaling: { label: "控制信令 (BBSC/ASC/DSCH)", color: "#2563eb" },
+  quiet: { label: "强制静默期", color: "#64748b" },
+  preempted: { label: "跨系统抢占 (P1>P4)", color: "#7c3aed" },
+  self_interference: { label: "半双工自干扰", color: "#be185d" },
 };
+
+function getStatusColor(status: WaterfallEventStatus, theme: ThemeMode): string {
+  const p = getChartPalette(theme);
+  switch (status) {
+    case "success":
+      return p.wfSuccess;
+    case "collision":
+      return p.wfCollision;
+    case "retransmit":
+      return p.wfRetransmit;
+    case "signaling":
+      return p.wfSignaling;
+    case "quiet":
+      return p.wfQuiet;
+    case "preempted":
+      return p.wfPreempted;
+    case "self_interference":
+      return p.wfSelfInterference;
+  }
+}
 
 const ALL_STATUSES = Object.keys(WATERFALL_STATUS_META) as WaterfallEventStatus[];
 
 export interface SlotWaterfallChartProps {
   waterfall: WaterfallData | null;
+  theme?: ThemeMode;
 }
 
 export function buildSlotWaterfallOption(
   waterfall: WaterfallData,
   selectedFrame: number,
-  enabledStatuses: ReadonlySet<WaterfallEventStatus> = new Set(ALL_STATUSES)
+  enabledStatuses: ReadonlySet<WaterfallEventStatus> = new Set(ALL_STATUSES),
+  theme: ThemeMode = "light"
 ): EChartsOption {
+  const p = getChartPalette(theme);
   const lanes = waterfall.lanes.length > 0 ? waterfall.lanes : [...WATERFALL_LANES];
   const laneIdxByName = new Map(lanes.map((lane, idx) => [lane, idx]));
 
@@ -73,7 +98,7 @@ export function buildSlotWaterfallOption(
       type: "scatter" as const,
       symbol: "rect",
       symbolSize: (val: number[]) => [Math.max(4, Math.min(28, (val[2] || 1) * 4)), 14],
-      itemStyle: { color: meta.color, opacity: 0.9 },
+      itemStyle: { color: getStatusColor(status, theme), opacity: 0.92 },
       large: true,
       largeThreshold: 500,
       data: items.map((ev) => ({
@@ -86,58 +111,57 @@ export function buildSlotWaterfallOption(
   return {
     backgroundColor: "transparent",
     tooltip: {
+      ...buildBaseTooltip(theme),
       trigger: "item",
-      backgroundColor: "#0f172a",
-      borderColor: "#334155",
-      textStyle: { color: "#e2e8f0", fontSize: 11, fontFamily: "monospace" },
       formatter: (params: unknown) => {
-        const p = params as { data?: { meta?: SlotWaterfallEvent } };
-        const ev = p.data?.meta;
+        const param = params as { data?: { meta?: SlotWaterfallEvent } };
+        const ev = param.data?.meta;
         if (!ev) return "";
         const hexslot = Math.floor(ev.slot / 6);
         const tdmaCh = ev.slot % 6;
         return [
-          `<b>${WATERFALL_LANE_LABELS[ev.lane] ?? ev.lane}</b> · ${WATERFALL_STATUS_META[ev.status].label}`,
-          `Frame ${ev.frame} | Slot ${ev.slot} / 2249 (Hex ${hexslot}, TDMA ${tdmaCh})`,
-          `TX Node: ${ev.tx_node_id} (MMSI ${ev.mmsi}) | Len: ${ev.num_slots} slot(s)`,
-          `Link ID: ${ev.link_id ?? "N/A"} | SINR: ${ev.sinr_db !== null ? `${ev.sinr_db} dB` : "N/A"}`,
-          `Msg: ${ev.msg_type || ev.subsystem}`,
-        ].join("<br/>");
+          `<div style="font-weight:600;margin-bottom:4px">${WATERFALL_LANE_LABELS[ev.lane] ?? ev.lane} · ${WATERFALL_STATUS_META[ev.status].label}</div>`,
+          `<div>UTC 第 ${ev.frame} 帧 · 时隙 ${ev.slot} / 2249（Hexslot ${hexslot}，TDMA 信道 ${tdmaCh}）</div>`,
+          `<div>发射节点：#${ev.tx_node_id}（MMSI ${ev.mmsi}）· 占槽 ${ev.num_slots} 个</div>`,
+          `<div>Link ID：${ev.link_id ?? "—"} · SINR：${ev.sinr_db !== null ? `${ev.sinr_db} dB` : "—"}</div>`,
+          `<div>消息类型：${ev.msg_type || ev.subsystem}</div>`,
+        ].join("");
       },
     },
-    grid: { left: 132, right: 24, top: 20, bottom: 68 },
+    grid: { left: 158, right: 24, top: 18, bottom: 74 },
     xAxis: {
       type: "value",
       min: 0,
       max: 2249,
-      name: "UTC Frame Slot Index (0 .. 2249 · 26.67 ms/slot)",
+      name: "UTC 帧时隙编号（0 – 2249 · 26.67 ms/槽）",
       nameLocation: "middle",
-      nameGap: 26,
-      nameTextStyle: { color: "#94a3b8", fontSize: 11 },
-      axisLine: { lineStyle: { color: "#334155" } },
-      splitLine: { lineStyle: { color: "#1e293b", type: "dashed" } },
-      axisLabel: { color: "#cbd5e1", fontSize: 11 },
+      nameGap: 28,
+      nameTextStyle: { color: p.textSecondary, fontSize: 11 },
+      axisLine: { lineStyle: { color: p.axisLine } },
+      splitLine: { lineStyle: { color: p.splitLine, type: "dashed" } },
+      axisLabel: { color: p.textSecondary, fontSize: 11 },
     },
     yAxis: {
       type: "category",
       data: lanes.map((l) => WATERFALL_LANE_LABELS[l] ?? l),
-      axisLine: { lineStyle: { color: "#334155" } },
+      axisLine: { lineStyle: { color: p.axisLine } },
+      axisTick: { show: false },
       splitArea: {
         show: true,
-        areaStyle: { color: ["rgba(15, 23, 42, 0.45)", "rgba(30, 41, 59, 0.25)"] },
+        areaStyle: { color: [p.splitAreaEven, p.splitAreaOdd] },
       },
-      axisLabel: { color: "#cbd5e1", fontSize: 11, fontFamily: "monospace" },
+      axisLabel: { color: p.textPrimary, fontSize: 11 },
     },
     dataZoom: [
       {
         type: "slider",
         xAxisIndex: 0,
         bottom: 8,
-        height: 20,
-        borderColor: "#334155",
-        backgroundColor: "#0f172a",
-        fillerColor: "rgba(56, 189, 248, 0.2)",
-        textStyle: { color: "#94a3b8" },
+        height: 22,
+        borderColor: p.dataZoomBorder,
+        backgroundColor: p.dataZoomBg,
+        fillerColor: p.dataZoomFiller,
+        textStyle: { color: p.textSecondary, fontSize: 11 },
       },
       {
         type: "inside",
@@ -148,7 +172,7 @@ export function buildSlotWaterfallOption(
   };
 }
 
-export function SlotWaterfallChart({ waterfall }: SlotWaterfallChartProps) {
+export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfallChartProps) {
   const frames = waterfall?.captured_frames.length ? waterfall.captured_frames : [0];
   const [selectedFrame, setSelectedFrame] = useState<number>(frames[0]);
   const [enabledStatuses, setEnabledStatuses] = useState<Set<WaterfallEventStatus>>(
@@ -178,47 +202,46 @@ export function SlotWaterfallChart({ waterfall }: SlotWaterfallChartProps) {
 
   if (!waterfall) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-8 text-center text-xs font-mono text-slate-400">
-        No 2250-slot waterfall telemetry captured yet. Run a simulation or sweep with
-        capture_waterfall_frames &gt;= 1.
+      <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-surface-dark/40 p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+        尚未采集到 2250 时隙瀑布数据。请先运行单次仿真或扫参分析以查看多通道射频时隙占用。
       </div>
     );
   }
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-surface-dark p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            2250-Slot Multi-Channel RF Occupancy Waterfall (60 s UTC Frame)
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            2250 时隙多信道占用瀑布图（60 s UTC 帧）
           </h3>
-          <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-            {frameEventCount} events in Frame {activeFrame} · Scroll / drag slider to zoom down to
-            single Hexslot (6 slots) or 26.67 ms slot
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            第 {activeFrame} 帧共 {frameEventCount} 条射频事件 · 支持鼠标滚轮或拖动底部滑块缩放至单
+            Hexslot（6 时隙）或单时隙（26.67 ms）
           </p>
         </div>
 
         {/* Frame selector */}
-        <div className="flex items-center gap-1.5" role="group" aria-label="Captured UTC frame">
+        <div className="flex items-center gap-1.5" role="group" aria-label="选择已采集 UTC 帧">
           {frames.map((f) => (
             <button
               key={f}
               type="button"
               onClick={() => setSelectedFrame(f)}
-              className={`px-2.5 py-1 rounded text-xs font-mono border transition-colors ${
+              className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors tabular-nums ${
                 f === activeFrame
-                  ? "border-sky-500 bg-sky-500/20 text-sky-300"
-                  : "border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200"
+                  ? "border-blue-600 dark:border-blue-400 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                  : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
               }`}
             >
-              Frame {f}
+              第 {f} 帧
             </button>
           ))}
         </div>
       </div>
 
       {/* Semantic Status Filter Legend */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {ALL_STATUSES.map((status) => {
           const meta = WATERFALL_STATUS_META[status];
           const active = enabledStatuses.has(status);
@@ -227,15 +250,15 @@ export function SlotWaterfallChart({ waterfall }: SlotWaterfallChartProps) {
               key={status}
               type="button"
               onClick={() => toggleStatus(status)}
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono border transition-opacity ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition-all ${
                 active
-                  ? "border-slate-700 bg-slate-950 text-slate-200"
-                  : "border-slate-800 bg-slate-950/40 text-slate-500 opacity-50"
+                  ? "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-slate-800 dark:text-slate-200"
+                  : "border-slate-200/60 dark:border-slate-800 bg-transparent text-slate-400 dark:text-slate-500 opacity-55"
               }`}
             >
               <span
-                className="h-2.5 w-2.5 rounded-sm inline-block"
-                style={{ backgroundColor: meta.color }}
+                className="h-2.5 w-2.5 rounded-sm inline-block shrink-0"
+                style={{ backgroundColor: getStatusColor(status, theme) }}
               />
               {meta.label}
             </button>
@@ -244,8 +267,8 @@ export function SlotWaterfallChart({ waterfall }: SlotWaterfallChartProps) {
       </div>
 
       <EChartBox
-        option={buildSlotWaterfallOption(waterfall, activeFrame, enabledStatuses)}
-        height={420}
+        option={buildSlotWaterfallOption(waterfall, activeFrame, enabledStatuses, theme)}
+        height={440}
       />
     </div>
   );

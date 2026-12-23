@@ -265,7 +265,7 @@ class MockWebSocket {
   }
 }
 
-describe("WorkbenchIntegration", () => {
+describe("WorkbenchIntegration 全链路中文工作台集成测试", () => {
   const originalFetch = globalThis.fetch;
   const originalWs = globalThis.WebSocket;
   const originalCreateObjectUrl = URL.createObjectURL;
@@ -290,7 +290,7 @@ describe("WorkbenchIntegration", () => {
     vi.restoreAllMocks();
   });
 
-  it("submits sweep job, streams WebSocket progress, loads results, and exports CSV/JSON/MD", async () => {
+  it("全局仅保留一处运行模式切换，展示实验上下文摘要，完成扫参、WS 推送与导出", async () => {
     const requestedExports: string[] = [];
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -368,20 +368,27 @@ describe("WorkbenchIntegration", () => {
 
     render(<WorkbenchPage />);
 
-    // Wait for preset scenario bootstrap
+    // 等待场景初始化并验证上下文摘要条
     await waitFor(() => {
-      expect(screen.getByText("繁忙港口/海峡近岸高密区")).toBeInTheDocument();
+      expect(screen.getAllByText("繁忙港口/海峡近岸高密区").length).toBeGreaterThanOrEqual(1);
     });
 
-    // Submit Monte Carlo Sweep
-    fireEvent.click(screen.getByRole("button", { name: /Run Sweep/i }));
+    // 验证全局仅有一处“全栈耦合模式”与“单子系统独立模式”切换按钮
+    expect(screen.getAllByRole("button", { name: /全栈耦合模式/i })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /单子系统独立模式/i })).toHaveLength(1);
+
+    // 验证实验上下文摘要条
+    expect(screen.getByText(/120 艘船/i)).toBeInTheDocument();
+
+    // 提交扫参分析
+    fireEvent.click(screen.getByRole("button", { name: /运行扫参分析/i }));
 
     await waitFor(() => {
       expect(MockWebSocket.instances.length).toBe(1);
     });
     expect(MockWebSocket.instances[0].url).toContain("/api/v1/ws/jobs/job-swp-001");
 
-    // Emit mid-run progress via WebSocket
+    // 推送中间进度
     act(() => {
       MockWebSocket.instances[0].emit({
         type: "progress",
@@ -393,10 +400,10 @@ describe("WorkbenchIntegration", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/50%/)).toBeInTheDocument();
+      expect(screen.getByText(/^50%$/)).toBeInTheDocument();
     });
 
-    // Emit completion via WebSocket
+    // 推送完成事件
     act(() => {
       MockWebSocket.instances[0].emit({
         type: "completed",
@@ -406,11 +413,11 @@ describe("WorkbenchIntegration", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/SLA Capacity Knee/i)).toBeInTheDocument();
+      expect(screen.getByText(/SLA 容量拐点/i)).toBeInTheDocument();
       expect(screen.getByText(/100\.00/)).toBeInTheDocument();
     });
 
-    // Trigger CSV, JSON, and Markdown exports
+    // 触发导出
     fireEvent.click(screen.getByRole("button", { name: /^CSV$/i }));
     fireEvent.click(screen.getByRole("button", { name: /^JSON$/i }));
     fireEvent.click(screen.getByRole("button", { name: /^Markdown$/i }));
@@ -422,11 +429,11 @@ describe("WorkbenchIntegration", () => {
     });
     expect(anchorClickSpy).toHaveBeenCalledTimes(3);
 
-    // Switch to Waterfall and Export & Summary tabs
-    fireEvent.click(screen.getByRole("button", { name: /2250-Slot Waterfall/i }));
-    expect(screen.getByText(/2250-Slot Multi-Channel RF Occupancy Waterfall/i)).toBeInTheDocument();
+    // 切换至 2250 时隙瀑布图 与 实验报告与数据导出
+    fireEvent.click(screen.getByRole("button", { name: /2250 时隙瀑布图/i }));
+    expect(screen.getByText(/2250 时隙多信道占用瀑布图/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Export & Summary/i }));
+    fireEvent.click(screen.getByRole("button", { name: /实验报告与数据导出/i }));
     expect(
       screen.getByText(/# VDES & AIS Capacity Simulation Report — `job-swp-001`/i)
     ).toBeInTheDocument();

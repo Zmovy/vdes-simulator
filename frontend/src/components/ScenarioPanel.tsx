@@ -10,6 +10,13 @@ import type {
   TrafficGeneratorKind,
   VdeTerBandwidthKhz,
 } from "../api/types";
+import {
+  CHANNEL_PAIR_LABELS,
+  SUBSYSTEM_FULL_LABELS,
+  SUBSYSTEM_LABELS,
+  SWEEP_PARAMETER_LABELS,
+  formatPluginName,
+} from "../utils/labels";
 import { SlaConfigPanel } from "./SlaConfigPanel";
 
 export interface ScenarioPanelProps {
@@ -28,23 +35,7 @@ export interface ScenarioPanelProps {
   onOpenYamlModal: () => void;
 }
 
-const SWEEP_PARAM_OPTIONS = [
-  { value: "topology.num_vessels", label: "Number of Vessels (topology.num_vessels)" },
-  { value: "topology.max_distance_nm", label: "Max Offshore Distance NM (topology.max_distance_nm)" },
-  {
-    value: "traffic.vde_ter_short_rate_per_vessel_per_min",
-    label: "VDE-TER Short Msg Rate (/vsl/min)",
-  },
-  {
-    value: "traffic.asm_short_rate_per_vessel_per_min",
-    label: "ASM Short Msg Rate (/vsl/min)",
-  },
-  {
-    value: "traffic.vde_sat_ul_short_rate_per_vessel_per_min",
-    label: "VDE-SAT UL Short Rate (/vsl/min)",
-  },
-  { value: "traffic.storm_msgs_per_vessel", label: "Storm Burst Msgs/Vessel" },
-];
+const SWEEP_PARAM_KEYS = Object.keys(SWEEP_PARAMETER_LABELS);
 
 export function ScenarioPanel({
   presets,
@@ -61,66 +52,88 @@ export function ScenarioPanel({
   onRunSweep,
   onOpenYamlModal,
 }: ScenarioPanelProps) {
-  const [openSections, setOpenSections] = useState({
-    topology: true,
-    protocols: true,
-    traffic: true,
-    sla: true,
+  const [openAdvanced, setOpenAdvanced] = useState({
+    protocols: false,
+    sla: false,
   });
 
-  const toggleSection = (key: keyof typeof openSections) => {
-    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  const toggleAdvanced = (key: keyof typeof openAdvanced) => {
+    setOpenAdvanced((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const inputCls =
-    "w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-xs font-mono text-slate-100 focus:border-sky-500 focus:outline-none";
+    "mt-1 w-full rounded-md bg-white dark:bg-canvas-dark border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 focus:outline-none";
+
+  const selectCls =
+    "mt-1 w-full rounded-md bg-white dark:bg-canvas-dark border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 focus:outline-none";
+
+  const enabledSubsystemCount = scenario
+    ? [
+        scenario.ais.enabled,
+        scenario.asm.enabled,
+        scenario.vde_ter.enabled,
+        scenario.vde_sat.enabled,
+      ].filter(Boolean).length
+    : 0;
 
   return (
-    <aside className="w-full lg:w-[360px] xl:w-[390px] shrink-0 border-r border-slate-800 bg-slate-900/50 flex flex-col overflow-y-auto">
-      {/* Preset Scenario Cards */}
-      <section className="p-4 border-b border-slate-800 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            Preset Scenarios (SPEC § 5.2)
+    <aside className="w-full lg:w-[348px] xl:w-[372px] shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-surface-dark flex flex-col lg:overflow-y-auto">
+      {/* 1. Compact 2x2 Preset Scenarios Grid */}
+      <section className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+            预设仿真场景
           </h2>
           <button
             type="button"
             onClick={onOpenYamlModal}
             disabled={!scenario}
-            className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 disabled:opacity-40"
+            className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-blue-700 dark:text-blue-400 hover:border-blue-400 transition-colors disabled:opacity-40"
           >
-            YAML / JSON
+            YAML / JSON 配置
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2">
+        <div className="grid grid-cols-2 gap-1.5">
           {presets.map((p) => {
             const active = p.id === selectedScenarioId;
             return (
               <button
                 key={p.id}
                 type="button"
+                title={p.description}
                 onClick={() => onSelectPreset(p.id)}
-                className={`text-left rounded-lg border p-2.5 transition-colors ${
+                className={`text-left rounded-lg border px-2.5 py-2 transition-all ${
                   active
-                    ? "border-sky-500/70 bg-sky-500/10"
-                    : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
+                    ? "border-blue-600 dark:border-blue-400 bg-blue-50/80 dark:bg-blue-500/15 shadow-sm"
+                    : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-subtle-dark/60 hover:border-slate-300 dark:hover:border-slate-700"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-100">{p.name}</span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">
-                    {p.num_vessels} vsl
+                <div
+                  className={`text-[12px] font-medium leading-tight truncate ${
+                    active
+                      ? "text-blue-800 dark:text-blue-300"
+                      : "text-slate-800 dark:text-slate-200"
+                  }`}
+                >
+                  {p.name}
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-1 text-[10px] tabular-nums">
+                  <span className="font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    {p.num_vessels} 艘 · {p.duration_frames} 分钟
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">{p.description}</p>
-                <div className="flex items-center gap-1 mt-1.5 flex-wrap">
-                  {p.active_subsystems.map((sub) => (
+                <div className="mt-1 flex items-center gap-1 flex-wrap">
+                  {p.active_subsystems.map((s) => (
                     <span
-                      key={sub}
-                      className="text-[10px] font-mono uppercase px-1.5 py-0.2 rounded bg-slate-800/90 text-sky-300"
+                      key={s}
+                      className={`px-1 py-0.5 rounded text-[9px] font-mono leading-none ${
+                        active
+                          ? "bg-blue-100/80 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
+                          : "bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                      }`}
                     >
-                      {sub}
+                      {s === "vde_ter" ? "TER" : s === "vde_sat" ? "SAT" : SUBSYSTEM_LABELS[s] ?? s}
                     </span>
                   ))}
                 </div>
@@ -131,16 +144,28 @@ export function ScenarioPanel({
       </section>
 
       {!scenario ? (
-        <div className="p-6 text-xs text-slate-400 font-mono">Loading scenario configuration...</div>
+        <div className="p-5 text-xs text-slate-500 dark:text-slate-400">
+          正在加载场景配置...
+        </div>
       ) : (
-        <div className="flex-1 divide-y divide-slate-800">
-          {/* Execution Mode + Run Buttons */}
-          <section className="p-4 space-y-3 bg-slate-900/70">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Execution Mode
-              </span>
-              <div className="inline-flex rounded border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+        <div className="flex-1 divide-y divide-slate-200 dark:divide-slate-800">
+          {/* 2. Core Controls: Single Global Mode Switch + Key Params + Primary Actions */}
+          <section className="px-4 py-3.5 space-y-3 bg-slate-50/50 dark:bg-subtle-dark/30">
+            {/* Single Global Mode Switch */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  仿真运行模式
+                </span>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {scenario.mode === "coupled" ? "多模共存仲裁 P1>P4" : "单协议隔离评估"}
+                </span>
+              </div>
+              <div
+                className="grid grid-cols-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-canvas-dark p-0.5 text-xs"
+                role="group"
+                aria-label="仿真运行模式"
+              >
                 <button
                   type="button"
                   onClick={() =>
@@ -150,13 +175,13 @@ export function ScenarioPanel({
                       standalone_subsystem: null,
                     }))
                   }
-                  className={`px-2 py-0.5 rounded ${
+                  className={`py-1.5 px-2 rounded-md font-medium transition-all ${
                     scenario.mode === "coupled"
-                      ? "bg-sky-500/25 text-sky-300"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-white dark:bg-surface-dark text-blue-700 dark:text-blue-300 shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                 >
-                  Coupled
+                  全栈耦合模式
                 </button>
                 <button
                   type="button"
@@ -175,22 +200,24 @@ export function ScenarioPanel({
                               : "vde_sat"),
                     }))
                   }
-                  className={`px-2 py-0.5 rounded ${
+                  className={`py-1.5 px-2 rounded-md font-medium transition-all ${
                     scenario.mode === "standalone"
-                      ? "bg-indigo-500/25 text-indigo-300"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-white dark:bg-surface-dark text-blue-700 dark:text-blue-300 shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                 >
-                  Standalone
+                  单子系统独立模式
                 </button>
               </div>
             </div>
 
             {scenario.mode === "standalone" && (
               <label className="block">
-                <span className="text-[11px] text-slate-400">Standalone Subsystem</span>
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  独立仿真子系统
+                </span>
                 <select
-                  aria-label="Standalone Subsystem"
+                  aria-label="独立仿真子系统"
                   value={scenario.standalone_subsystem ?? "ais"}
                   onChange={(e) =>
                     onUpdateScenario((prev) => ({
@@ -198,139 +225,198 @@ export function ScenarioPanel({
                       standalone_subsystem: e.target.value as SubsystemType,
                     }))
                   }
-                  className={inputCls}
+                  className={selectCls}
                 >
-                  <option value="ais">AIS (ITU-R M.1371-6)</option>
-                  <option value="asm">ASM (M.2092-2 Annex 3)</option>
-                  <option value="vde_ter">VDE-TER (M.2092-2 Annex 4)</option>
-                  <option value="vde_sat">VDE-SAT (M.2092-2 Annex 5)</option>
+                  {(["ais", "asm", "vde_ter", "vde_sat"] as const).map((sub) => (
+                    <option key={sub} value={sub}>
+                      {SUBSYSTEM_FULL_LABELS[sub]}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}
 
-            <div className="grid grid-cols-2 gap-2">
+            {/* Core Topology & Duration Inputs (Always Visible Above the Fold) */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">船只总数（艘）</span>
+                <input
+                  aria-label="船只总数"
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={scenario.topology.num_vessels}
+                  onChange={(e) =>
+                    onUpdateScenario((prev) => ({
+                      ...prev,
+                      topology: {
+                        ...prev.topology,
+                        num_vessels: Math.max(1, Number(e.target.value) || 1),
+                      },
+                    }))
+                  }
+                  className={inputCls}
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  仿真时长（分钟）
+                </span>
+                <input
+                  aria-label="仿真时长"
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={scenario.duration_frames}
+                  onChange={(e) =>
+                    onUpdateScenario((prev) => ({
+                      ...prev,
+                      duration_frames: Math.max(1, Number(e.target.value) || 1),
+                    }))
+                  }
+                  className={inputCls}
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  覆盖半径（NM）
+                </span>
+                <input
+                  aria-label="覆盖半径"
+                  type="number"
+                  step="1"
+                  min={1}
+                  value={scenario.topology.area_radius_nm}
+                  onChange={(e) =>
+                    onUpdateScenario((prev) => ({
+                      ...prev,
+                      topology: {
+                        ...prev.topology,
+                        area_radius_nm: Math.max(1, Number(e.target.value) || 1),
+                      },
+                    }))
+                  }
+                  className={inputCls}
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">随机种子</span>
+                <input
+                  aria-label="随机种子"
+                  type="number"
+                  value={scenario.seed}
+                  onChange={(e) =>
+                    onUpdateScenario((prev) => ({
+                      ...prev,
+                      seed: Number(e.target.value) || 0,
+                    }))
+                  }
+                  className={inputCls}
+                />
+              </label>
+            </div>
+
+            {/* Primary CTA Buttons */}
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
               <button
                 type="button"
                 disabled={isRunning}
                 onClick={onRunSimulation}
-                className="rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs py-2 px-3 transition-colors"
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-50 text-white font-medium text-xs py-2 px-3 shadow-sm transition-colors"
               >
-                Run Simulation
+                {isRunning ? "计算中..." : "运行单次仿真"}
               </button>
               <button
                 type="button"
                 disabled={isRunning}
                 onClick={onRunSweep}
-                className="rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 text-emerald-300 border border-emerald-500/50 font-semibold text-xs py-2 px-3 transition-colors"
+                className="rounded-lg bg-white dark:bg-surface-dark hover:bg-teal-50 dark:hover:bg-teal-500/10 disabled:opacity-50 text-teal-700 dark:text-teal-300 border border-teal-600/50 dark:border-teal-500/50 font-medium text-xs py-2 px-3 transition-colors"
               >
-                Run Sweep
+                运行扫参分析
               </button>
             </div>
           </section>
 
-          {/* Section 1: Topology & Fleet */}
-          <section className="p-4 space-y-2.5">
-            <button
-              type="button"
-              onClick={() => toggleSection("topology")}
-              className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-300"
-            >
-              <span>Topology &amp; Fleet</span>
-              <span className="font-mono text-slate-500">{openSections.topology ? "−" : "+"}</span>
-            </button>
-            {openSections.topology && (
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <label className="block">
-                  <span className="text-[11px] text-slate-400">Vessels</span>
-                  <input
-                    aria-label="Number of Vessels"
-                    type="number"
-                    min={1}
-                    max={10000}
-                    value={scenario.topology.num_vessels}
-                    onChange={(e) =>
-                      onUpdateScenario((prev) => ({
-                        ...prev,
-                        topology: {
-                          ...prev.topology,
-                          num_vessels: Math.max(1, Number(e.target.value) || 1),
-                        },
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] text-slate-400">Duration (min)</span>
-                  <input
-                    aria-label="Duration Frames"
-                    type="number"
-                    min={1}
-                    max={120}
-                    value={scenario.duration_frames}
-                    onChange={(e) =>
-                      onUpdateScenario((prev) => ({
-                        ...prev,
-                        duration_frames: Math.max(1, Number(e.target.value) || 1),
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] text-slate-400">Area Radius (NM)</span>
-                  <input
-                    aria-label="Area Radius NM"
-                    type="number"
-                    step="1"
-                    min={1}
-                    value={scenario.topology.area_radius_nm}
-                    onChange={(e) =>
-                      onUpdateScenario((prev) => ({
-                        ...prev,
-                        topology: {
-                          ...prev.topology,
-                          area_radius_nm: Math.max(1, Number(e.target.value) || 1),
-                        },
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] text-slate-400">Random Seed</span>
-                  <input
-                    aria-label="Random Seed"
-                    type="number"
-                    value={scenario.seed}
-                    onChange={(e) =>
-                      onUpdateScenario((prev) => ({
-                        ...prev,
-                        seed: Number(e.target.value) || 0,
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </label>
-              </div>
-            )}
+          {/* 3. Sweep Parameters (Compact, Ready for Quick Sweeps) */}
+          <section className="px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                蒙特卡洛扫参设置
+              </h3>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">多进程并行</span>
+            </div>
+            <label className="block">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">扫描变量</span>
+              <select
+                aria-label="扫描变量"
+                value={sweepConfig.parameterPath}
+                onChange={(e) => onUpdateSweepConfig({ parameterPath: e.target.value })}
+                className={selectCls}
+              >
+                {SWEEP_PARAM_KEYS.map((key) => (
+                  <option key={key} value={key}>
+                    {SWEEP_PARAMETER_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  扫描取值（逗号分隔）
+                </span>
+                <input
+                  aria-label="扫描取值"
+                  type="text"
+                  value={sweepConfig.valuesInput}
+                  onChange={(e) => onUpdateSweepConfig({ valuesInput: e.target.value })}
+                  className={inputCls}
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                  随机种子列表
+                </span>
+                <input
+                  aria-label="随机种子列表"
+                  type="text"
+                  value={sweepConfig.seedsInput}
+                  onChange={(e) => onUpdateSweepConfig({ seedsInput: e.target.value })}
+                  className={inputCls}
+                />
+              </label>
+            </div>
           </section>
 
-          {/* Section 2: Subsystems & Protocol Switches */}
-          <section className="p-4 space-y-3">
+          {/* 4. Collapsible Advanced Protocol & Plugin Controls */}
+          <section className="px-4 py-3">
             <button
               type="button"
-              onClick={() => toggleSection("protocols")}
-              className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-300"
+              onClick={() => toggleAdvanced("protocols")}
+              className="w-full flex items-center justify-between text-left gap-2"
             >
-              <span>Subsystems &amp; Protocol Controls</span>
-              <span className="font-mono text-slate-500">{openSections.protocols ? "−" : "+"}</span>
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  子系统与高级协议参数
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  已启用 {enabledSubsystemCount} 个子系统 · VDE-TER {scenario.vde_ter.bandwidth_khz} kHz ·{" "}
+                  {formatPluginName(scenario.traffic.generator)}
+                </div>
+              </div>
+              <span className="text-xs font-mono text-slate-400 shrink-0">
+                {openAdvanced.protocols ? "收起" : "展开"}
+              </span>
             </button>
-            {openSections.protocols && (
-              <div className="space-y-3 pt-1">
+
+            {openAdvanced.protocols && (
+              <div className="space-y-3 pt-3">
                 {/* Subsystem Enable Checkboxes */}
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <label className="flex items-center gap-2 rounded border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+                <div className="grid grid-cols-2 gap-1.5 text-xs">
+                  <label
+                    title="最高优先级 P1：船位安全广播与 SOTDMA"
+                    className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-subtle-dark px-2.5 py-1.5 cursor-pointer"
+                  >
                     <input
                       type="checkbox"
                       checked={scenario.ais.enabled}
@@ -340,10 +426,14 @@ export function ScenarioPanel({
                           ais: { ...prev.ais, enabled: e.target.checked },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span>AIS (P1)</span>
+                    <span className="text-slate-700 dark:text-slate-200">AIS（P1）</span>
                   </label>
-                  <label className="flex items-center gap-2 rounded border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+                  <label
+                    title="次高优先级 P2：应用特定短消息与静默期控制"
+                    className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-subtle-dark px-2.5 py-1.5 cursor-pointer"
+                  >
                     <input
                       type="checkbox"
                       checked={scenario.asm.enabled}
@@ -353,10 +443,14 @@ export function ScenarioPanel({
                           asm: { ...prev.asm, enabled: e.target.checked },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span>ASM (P2)</span>
+                    <span className="text-slate-700 dark:text-slate-200">ASM（P2）</span>
                   </label>
-                  <label className="flex items-center gap-2 rounded border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+                  <label
+                    title="优先级 P3：岸站控制区地面高速数据交换"
+                    className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-subtle-dark px-2.5 py-1.5 cursor-pointer"
+                  >
                     <input
                       type="checkbox"
                       checked={scenario.vde_ter.enabled}
@@ -366,10 +460,14 @@ export function ScenarioPanel({
                           vde_ter: { ...prev.vde_ter, enabled: e.target.checked },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span>VDE-TER (P3)</span>
+                    <span className="text-slate-700 dark:text-slate-200">VDE-TER（P3）</span>
                   </label>
-                  <label className="flex items-center gap-2 rounded border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+                  <label
+                    title="优先级 P4：600 km 低轨卫星通信链路"
+                    className="flex items-center gap-2 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-subtle-dark px-2.5 py-1.5 cursor-pointer"
+                  >
                     <input
                       type="checkbox"
                       checked={scenario.vde_sat.enabled}
@@ -379,19 +477,47 @@ export function ScenarioPanel({
                           vde_sat: { ...prev.vde_sat, enabled: e.target.checked },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span>VDE-SAT (P4)</span>
+                    <span className="text-slate-700 dark:text-slate-200">VDE-SAT（P4）</span>
                   </label>
                 </div>
 
-                {/* VDE-TER Protocol Controls */}
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 space-y-2">
-                  <div className="text-[11px] font-mono text-sky-400">VDE-TER (Annex 4)</div>
+                {/* Traffic Generator */}
+                <label className="block">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">业务到达模型</span>
+                  <select
+                    aria-label="业务到达模型"
+                    value={scenario.traffic.generator}
+                    onChange={(e) =>
+                      onUpdateScenario((prev) => ({
+                        ...prev,
+                        traffic: {
+                          ...prev.traffic,
+                          generator: e.target.value as TrafficGeneratorKind,
+                        },
+                      }))
+                    }
+                    className={selectCls}
+                  >
+                    {(plugins.traffic ?? ["poisson", "periodic", "burst_storm"]).map((name) => (
+                      <option key={name} value={name}>
+                        {formatPluginName(name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {/* VDE-TER Group */}
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-canvas-dark/60 p-2.5 space-y-2">
+                  <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    VDE-TER 地面数据链路
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block">
-                      <span className="text-[11px] text-slate-400">Bandwidth</span>
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">信道带宽</span>
                       <select
-                        aria-label="VDE-TER Bandwidth"
+                        aria-label="VDE-TER 信道带宽"
                         value={scenario.vde_ter.bandwidth_khz}
                         onChange={(e) =>
                           onUpdateScenario((prev) => ({
@@ -402,17 +528,17 @@ export function ScenarioPanel({
                             },
                           }))
                         }
-                        className={inputCls}
+                        className={selectCls}
                       >
-                        <option value={25}>25 kHz (LID 11–13)</option>
-                        <option value={50}>50 kHz (LID 14–16)</option>
-                        <option value={100}>100 kHz (LID 17–19)</option>
+                        <option value={25}>25 kHz（Link ID 11–13）</option>
+                        <option value={50}>50 kHz（Link ID 14–16）</option>
+                        <option value={100}>100 kHz（Link ID 17–19）</option>
                       </select>
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-400">Scheduler Plugin</span>
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">调度策略</span>
                       <select
-                        aria-label="VDE-TER Scheduler"
+                        aria-label="VDE-TER 调度策略"
                         value={scenario.vde_ter.scheduler}
                         onChange={(e) =>
                           onUpdateScenario((prev) => ({
@@ -420,20 +546,23 @@ export function ScenarioPanel({
                             vde_ter: { ...prev.vde_ter, scheduler: e.target.value },
                           }))
                         }
-                        className={inputCls}
+                        className={selectCls}
                       >
                         {(plugins.scheduler ?? ["fifo"]).map((name) => (
                           <option key={name} value={name}>
-                            {name}
+                            {formatPluginName(name)}
                           </option>
                         ))}
                       </select>
                     </label>
                   </div>
-                  <label className="flex items-center justify-between gap-2 text-xs pt-0.5 cursor-pointer">
-                    <span className="text-slate-300">Idle LC Borrowing as RAC (§ A4-4.25)</span>
+                  <label
+                    title="允许将当前 TDMA 帧内空闲逻辑信道 (LC) 的数据槽借用作随机接入 (RAC)（ITU-R M.2092-2 § A4-4.25）"
+                    className="flex items-center justify-between gap-2 text-xs pt-0.5 cursor-pointer"
+                  >
+                    <span className="text-slate-700 dark:text-slate-300">空闲 LC 借用作 RAC</span>
                     <input
-                      aria-label="Idle LC Borrowing"
+                      aria-label="空闲 LC 借用作 RAC"
                       type="checkbox"
                       checked={scenario.vde_ter.enable_idle_lc_borrowing}
                       onChange={(e) =>
@@ -445,12 +574,13 @@ export function ScenarioPanel({
                           },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
-                    <span className="text-slate-300">Duplex Mode (Lower/Upper Legs)</span>
+                    <span className="text-slate-700 dark:text-slate-300">双工模式（上下行分离）</span>
                     <input
-                      aria-label="VDE-TER Duplex"
+                      aria-label="VDE-TER 双工模式"
                       type="checkbox"
                       checked={scenario.vde_ter.duplex}
                       onChange={(e) =>
@@ -459,18 +589,21 @@ export function ScenarioPanel({
                           vde_ter: { ...prev.vde_ter, duplex: e.target.checked },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                   </label>
                 </div>
 
-                {/* VDE-SAT Protocol Controls */}
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 space-y-2">
-                  <div className="text-[11px] font-mono text-cyan-400">VDE-SAT (Annex 5)</div>
+                {/* VDE-SAT Group */}
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-canvas-dark/60 p-2.5 space-y-2">
+                  <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    VDE-SAT 卫星数据链路
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block">
-                      <span className="text-[11px] text-slate-400">Channel Pair (Table 64)</span>
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">卫星频道对</span>
                       <select
-                        aria-label="VDE-SAT Channel Pair"
+                        aria-label="VDE-SAT 卫星频道对"
                         value={scenario.vde_sat.pair_id}
                         onChange={(e) =>
                           onUpdateScenario((prev) => ({
@@ -481,19 +614,21 @@ export function ScenarioPanel({
                             },
                           }))
                         }
-                        className={inputCls}
+                        className={selectCls}
                       >
                         {(["A", "B", "C", "D", "E", "F"] as const).map((pair) => (
                           <option key={pair} value={pair}>
-                            Pair {pair} {pair === "A" || pair === "B" ? "(Dedicated)" : "(Shared)"}
+                            {CHANNEL_PAIR_LABELS[pair]}
                           </option>
                         ))}
                       </select>
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-400">RAC Backoff Plugin</span>
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                        RAC 退避策略
+                      </span>
                       <select
-                        aria-label="VDE-SAT RAC Backoff"
+                        aria-label="VDE-SAT RAC 退避策略"
                         value={scenario.vde_sat.rac_backoff_policy}
                         onChange={(e) =>
                           onUpdateScenario((prev) => ({
@@ -501,22 +636,25 @@ export function ScenarioPanel({
                             vde_sat: { ...prev.vde_sat, rac_backoff_policy: e.target.value },
                           }))
                         }
-                        className={inputCls}
+                        className={selectCls}
                       >
                         {(plugins.rac_backoff ?? ["sat_load_adaptive_mac_si"]).map((name) => (
                           <option key={name} value={name}>
-                            {name}
+                            {formatPluginName(name)}
                           </option>
                         ))}
                       </select>
                     </label>
                   </div>
-                  <label className="flex items-center justify-between gap-2 text-xs pt-0.5 cursor-pointer">
-                    <span className="text-slate-300">
-                      #37/#38 Variable Short Msgs (M.2092-2)
+                  <label
+                    title="启用 ITU-R M.2092-2 新增的 #37/#38 变长随机接入短消息（支持 1/3 时隙 Link ID 21–24）"
+                    className="flex items-center justify-between gap-2 text-xs pt-0.5 cursor-pointer"
+                  >
+                    <span className="text-slate-700 dark:text-slate-300">
+                      启用 #37/#38 变长短消息
                     </span>
                     <input
-                      aria-label="#37/#38 Variable Short"
+                      aria-label="启用 #37/#38 变长短消息"
                       type="checkbox"
                       checked={scenario.vde_sat.enable_variable_short_messages}
                       onChange={(e) =>
@@ -528,12 +666,15 @@ export function ScenarioPanel({
                           },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
-                    <span className="text-slate-300">Half-Duplex UL→DL Guard Slot</span>
+                    <span className="text-slate-700 dark:text-slate-300">
+                      半双工保护时隙（UL→DL）
+                    </span>
                     <input
-                      aria-label="VDE-SAT Half Duplex"
+                      aria-label="半双工保护时隙"
                       type="checkbox"
                       checked={scenario.vde_sat.half_duplex}
                       onChange={(e) =>
@@ -542,6 +683,7 @@ export function ScenarioPanel({
                           vde_sat: { ...prev.vde_sat, half_duplex: e.target.checked },
                         }))
                       }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                   </label>
                 </div>
@@ -549,96 +691,29 @@ export function ScenarioPanel({
             )}
           </section>
 
-          {/* Section 3: Traffic & Monte Carlo Sweep */}
-          <section className="p-4 space-y-2.5">
+          {/* 5. Collapsible SLA Thresholds & Live Analytical Bounds */}
+          <section className="px-4 py-3">
             <button
               type="button"
-              onClick={() => toggleSection("traffic")}
-              className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-300"
+              onClick={() => toggleAdvanced("sla")}
+              className="w-full flex items-center justify-between text-left gap-2"
             >
-              <span>Traffic &amp; Monte Carlo Sweep</span>
-              <span className="font-mono text-slate-500">{openSections.traffic ? "−" : "+"}</span>
-            </button>
-            {openSections.traffic && (
-              <div className="space-y-2.5 pt-1">
-                <label className="block">
-                  <span className="text-[11px] text-slate-400">Traffic Generator</span>
-                  <select
-                    aria-label="Traffic Generator"
-                    value={scenario.traffic.generator}
-                    onChange={(e) =>
-                      onUpdateScenario((prev) => ({
-                        ...prev,
-                        traffic: {
-                          ...prev.traffic,
-                          generator: e.target.value as TrafficGeneratorKind,
-                        },
-                      }))
-                    }
-                    className={inputCls}
-                  >
-                    {(plugins.traffic ?? ["poisson", "periodic", "burst_storm"]).map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="text-[11px] text-slate-400">Sweep Parameter</span>
-                  <select
-                    aria-label="Sweep Parameter"
-                    value={sweepConfig.parameterPath}
-                    onChange={(e) => onUpdateSweepConfig({ parameterPath: e.target.value })}
-                    className={inputCls}
-                  >
-                    {SWEEP_PARAM_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block">
-                    <span className="text-[11px] text-slate-400">Sweep Values (CSV)</span>
-                    <input
-                      aria-label="Sweep Values"
-                      type="text"
-                      value={sweepConfig.valuesInput}
-                      onChange={(e) => onUpdateSweepConfig({ valuesInput: e.target.value })}
-                      className={inputCls}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[11px] text-slate-400">MC Seeds (CSV)</span>
-                    <input
-                      aria-label="Sweep Seeds"
-                      type="text"
-                      value={sweepConfig.seedsInput}
-                      onChange={(e) => onUpdateSweepConfig({ seedsInput: e.target.value })}
-                      className={inputCls}
-                    />
-                  </label>
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  SLA 门限与理论上限
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  PDR ≥ {(scenario.sla.min_pdr * 100).toFixed(0)}% · AIS 负载 ≤{" "}
+                  {(scenario.sla.max_ais_channel_load * 100).toFixed(0)}% · P95 ≤{" "}
+                  {scenario.sla.max_p95_latency_s} s
                 </div>
               </div>
-            )}
-          </section>
-
-          {/* Section 4: SLA Thresholds & Live Analytical Bounds */}
-          <section className="p-4 space-y-2.5">
-            <button
-              type="button"
-              onClick={() => toggleSection("sla")}
-              className="w-full flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-300"
-            >
-              <span>SLA Thresholds &amp; ITU Bounds</span>
-              <span className="font-mono text-slate-500">{openSections.sla ? "−" : "+"}</span>
+              <span className="text-xs font-mono text-slate-400 shrink-0">
+                {openAdvanced.sla ? "收起" : "展开"}
+              </span>
             </button>
-            {openSections.sla && (
-              <div className="pt-1">
+            {openAdvanced.sla && (
+              <div className="pt-3">
                 <SlaConfigPanel
                   sla={scenario.sla}
                   bounds={bounds}

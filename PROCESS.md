@@ -15,7 +15,8 @@
 | **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Completed` | `56 passed` (2.54s, **94% VDE-TER cov**) | `1 passed` + `build OK` | `protocols/vde_ter/` | `849e003` |
 | **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Completed` | `65 passed` (2.77s, **91% VDE-SAT cov**) | `1 passed` + `build OK` | `protocols/vde_sat/` | `deece0f` |
 | **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Completed` | `82 passed` (24.47s, **95% total cov**) | `1 passed` + `build OK` | `coupling/`, `scenarios/`, `sweep/`, `api/` | `4025adb` |
-| **Phase 7** | React + ECharts 交互式可视化工作台 | `Completed` | `82 passed` (6.81s) | `12 passed` + `build OK` | `frontend/src/{api,stores,components,charts,pages}` | `feat(frontend)` (本阶段提交) |
+| **Phase 7** | React + ECharts 交互式可视化工作台 | `Completed` | `82 passed` (6.81s) | `12 passed` + `build OK` | `frontend/src/{api,stores,components,charts,pages}` | `caf8c36` |
+| **Phase 7.1** | 工作台 UI/UX 全面重构与全站中文化 | `Completed` | `82 passed` | `13 passed` + `build OK` | 浅/深双主题、全站中文工程术语、信息架构重构、4 页图表精修与实机验收 | `refactor(frontend)` (本次提交) |
 
 ---
 
@@ -220,6 +221,17 @@
   - **严格消费真实后端契约**：前端绝不硬编码模拟假数据，所有预设场景、YAML/JSON 校验、理论解析上限、仿真/扫参作业、WS 进度与 CSV/JSON/Markdown 报告全部实时调用 `/api/v1/*`（开发模式经 Vite 代理转发至 `http://127.0.0.1:8000` 含 WebSocket）。
   - **纯函数 ECharts Option 构建器**：将所有核心图表配置提取为纯函数（`buildCapacityDualTrackOption`、`buildEfficiencyLossOption`、`buildLatencyCdfOption`、`buildSlotWaterfallOption`、`buildVdeTerAcmOption`、`buildVdeSatElevationOption`），确保复杂视觉映射（95% CI 带、理论虚线、SLA 拐点标线、2250 槽边界与 7 色语义映射）在 Vitest 中可精确断言。
   - **零新增外部依赖**：利用 React 18 原生 `useSyncExternalStore` 构建响应式 `WorkbenchStore`，保持离线可复现与极小运行体积。
+
+### 9.1 Phase 7.1 工作台 UI/UX 全面重构与全站中文化记录
+
+- **视觉体系与双主题**：默认升级为现代清爽浅色工程工作台（画布 `#F4F6F9` + 纯白卡片 + 海事钴蓝 `#2563EB` 主色 + 柔和青绿参考色），提供低饱和专业深色主题一键切换（联动 Tailwind `dark` 类与全部 ECharts 调色盘 `frontend/src/charts/chartTheme.ts`）。
+- **全站 100% 工程中文化**：新增 `frontend/src/utils/labels.ts` 统一管理子系统、任务状态、瓶颈指标、扫参变量、频道对与全部后端插件的中文工程映射；全面清理 `SPEC § 5.2` / `SPEC § 5.3` 等面向用户的内部文档编号，保留 `VDES`、`AIS`、`ASM`、`VDE-TER`、`VDE-SAT`、`PDR`、`CDF`、`SINR`、`PFD`、`ACM`、`RAC`、`LC` 等国际标准专有名词。
+- **信息架构与首屏重构**：移除顶栏重复运行模式切换（全局仅在左侧栏核心区保留唯一一处）；4 张预设场景压缩为紧凑 `2×2` 卡片网格；高级协议参数与 SLA 门限改为可折叠抽屉，确保 `1440×900` 笔记本首屏直达核心配置与启动按钮；主画布顶部新增「当前实验上下文摘要条」；KPI 指标卡统一采用 `tabular-nums` 与克制语义色（仅超 SLA 警戒线或异常态亮警示色）。
+- **4 标签页图表缺陷修复与实机验收**：
+  - 单次仿真双轨对比图限制 `barMaxWidth: 28`、柔化悬浮提示、新增「线性坐标 / 对数坐标」切换（以 `0.1 kbps` 为统一向上基准）并配套子系统效率与 PDR 明细卡；
+  - 时延 CDF 图右侧留白扩至 `64px` 并采用线性分位插值与 KPI P95 口径对齐，彻底消除 `P50`/`P95` 裁切；
+  - 容量效率折损归因图重构为「横向预算堆叠条 + 6 项中文图例与 `kbps`/占比明细卡片」，清晰呈现各损耗环节；
+  - 2250 时隙瀑布图、子系统协议诊断、YAML/JSON 校验弹窗与报告导出页均完成全中文双主题适配，并经本地后端+前端联调在真实浏览器 `1440×900` 视口下完成两轮视觉复检。
 
 ---
 
