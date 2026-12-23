@@ -11,8 +11,8 @@
 | **Phase 0** | 初始化、五文档规范体系与 Monorepo 脚手架 | `Completed` | `1 passed` (0.48s) | `1 passed` + `build OK` | 5-Doc 体系 + 后端/前端骨架 + 烟雾测试 | `dd35c6d` |
 | **Phase 1** | 公共时基、几何/物理层引擎与理论解析上限 | `Completed` | `24 passed` (0.61s, **99% cov**) | `1 passed` + `build OK` | `core/`, `phy/`, `plugins/`, `analytics/` | `ec559e8` |
 | **Phase 2** | AIS 协议引擎（ITU-R M.1371-6） | `Completed` | `36 passed` (1.85s, **94% AIS cov**) | `1 passed` + `build OK` | `protocols/ais/` | `5b78c0d` |
-| **Phase 3** | ASM 协议引擎（ITU-R M.2092-2 Annex 3） | `Completed` | `46 passed` (2.11s, **95% ASM cov**) | `1 passed` + `build OK` | `protocols/asm/` | `feat(asm)` (本阶段提交) |
-| **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Pending` | — | — | `protocols/vde_ter/` | — |
+| **Phase 3** | ASM 协议引擎（ITU-R M.2092-2 Annex 3） | `Completed` | `46 passed` (2.11s, **95% ASM cov**) | `1 passed` + `build OK` | `protocols/asm/` | `881c9c3` |
+| **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Completed` | `56 passed` (2.54s, **94% VDE-TER cov**) | `1 passed` + `build OK` | `protocols/vde_ter/` | `feat(vde-ter)` (本阶段提交) |
 | **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Pending` | — | — | `protocols/vde_sat/` | — |
 | **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Pending` | — | — | `coupling/`, `scenarios/`, `sweep/`, `api/` | — |
 | **Phase 7** | React + ECharts 交互式可视化工作台 | `Pending` | — | — | `frontend/src/{api,stores,components,charts}` | — |
@@ -89,6 +89,7 @@
 
 ## 5. Phase 3 执行记录（ASM 协议引擎，ITU-R M.2092-2 Annex 3）
 
+- **Commit Hash**：`881c9c3`
 - **交付文件清单**：
   - `backend/src/vdes_sim/protocols/asm/slot_selection.py`（Tables 25–33 消息 ID 0–7 与应用数据位宽表、Link ID 1–7 单包匹配与 Link ID 4 卫星 8 ms 保护校验、`AsmFrameMap` 双信道帧图及滚动 2250 槽每信道负载计量、Msg 7 Link ID 5 FATDMA 120 NM 预留、§ A3-4.5.3 / Fig. 16 五级 AIS 保护候选时隙筛选与多时隙连续块校验）
   - `backend/src/vdes_sim/protocols/asm/ratdma.py`（Table 19 / Fig. 17 p-persistent RATDMA 状态机：`SI = 235`、初始 `RTCSC ≥ 8`、最大初始发射概率 `12%`、`RTPI = (100 - RTP2) / RTCSC`、外部占用时自动补齐维持 `RTCSC + RTA ≥ 8` 与末候选必发保障）
@@ -116,7 +117,34 @@
 
 ---
 
-## 6. 已知限制与建模假设
+## 6. Phase 4 执行记录（VDE-TER 协议引擎，ITU-R M.2092-2 Annex 4）
+
+- **交付文件清单**：
+  - `backend/src/vdes_sim/protocols/vde_ter/slotmap.py`（Hexslot=6 / 6 TDMA 信道 / 15 Hexslots per TDMA 帧 / 25 TDMA 帧 = 2250 槽双射坐标换算；默认 Lower Leg PC0 LC 0..11 与 Upper Leg PC1 LC 12..24 槽图 Figs. 27–28；§ A4-4.24 `LogicalChannelUseMap` 连续 3 帧无分配自动释放 + 内部 3 帧保持；§ A4-4.21.1 5 级 AIS/ASM 保护 RAC 选槽；§ A4-4.25 当前 TDMA 帧剩余空闲 DC 槽借用作 RAC）
+  - `backend/src/vdes_sim/protocols/vde_ter/acm.py`（25/50/100 kHz 同带宽档 Link ID 11–19 映射与净荷计算；面向 `BaseAcmPolicy` ABC 的 `ThresholdHysteresisAcm` 与 `FixedLinkIdAcm`；§ A4-4.7 未确认字节零丢零重重分片 `refragment_remaining_bytes`；面向 `BaseResourceScheduler` ABC 的 `FifoScheduler` / `ShortestJobFirstScheduler` / `PriorityWeightedScheduler` 与面向 `BaseRacBackoffPolicy` ABC 的 `StandardFixedSiPolicy` / `LoadAdaptiveMacSiPolicy`，均已注册至 `DEFAULT_PLUGIN_REGISTRY`）
+  - `backend/src/vdes_sim/protocols/vde_ter/session.py`（`VdeTerTxSession` 与 `VdeTerRxSession` 长报文会话状态机 `#90 → #4 (delay ≥ 1) → #74/#75/#76 (≤ 14 分片) → #13`、Table 38 3 帧冗余 16-bit ACK/NACK 掩码、单分片最多 3 次重传、连续 3 帧无 `#13` 立即中止、EDN 终止与 `mask == 0` ACM 门控）
+  - `backend/src/vdes_sim/protocols/vde_ter/engine.py`（实现 `ProtocolEngine` ABC 的 `VdeTerProtocolEngine`：Duplex Fig. 30 / Simplex Fig. 29、BBSC Link ID 11 TBB 广播、岸站控制区内 S2S 中继 Fig. 38 vs 区外船间直接 `#90→#4` 随机选空闲 LC Fig. 37、短消息 `#92` 需 ACK 最多 3 次重传与 `#93` 无 ACK 广播、单船 1-LC 上限与 § A4-4.19.1 本船 AIS 冲突缩减 `#74` 分片数、`enable_idle_lc_borrowing` 开关，及向量化 `run_vde_ter_standalone_simulation`）
+  - `backend/src/vdes_sim/protocols/vde_ter/__init__.py`
+  - `backend/tests/test_phase4_vde_ter.py`（10 项协议合规、状态机边界、跨层集成与高并发借用增益测试）
+- **严格 TDD 验证结果**：
+  - **Red**：先编写 `tests/test_phase4_vde_ter.py` 运行 `pytest` 确认因 `vdes_sim.protocols.vde_ter` 尚未实现报 `ModuleNotFoundError` 失败。
+  - **Green & Refactor**：
+    - Phase 4 验收：`uv run --directory backend --offline pytest tests/test_phase4_vde_ter.py -v --cov=vdes_sim.protocols.vde_ter --cov-report=term-missing` → **10 passed (1.18s)**，包总语句覆盖率 **94%**（1520 stmts, 93 missed；`__init__.py` 100%、`engine.py` 95%、`session.py` 94%、`acm.py` 92%、`slotmap.py` 91%，全部远超 ≥ 85% 及关键状态机 ≥ 90% 门槛）。
+    - 全量后端回归：`uv run --directory backend --offline pytest -v` → **56 passed (2.54s)**。
+    - 前端回归：`npm --prefix frontend test` → **1 passed**；`npm --prefix frontend run build` → `tsc && vite build` **成功 (338ms)**。
+- **关键标准数值验证基准**：
+  - **默认 2250 槽图（Figs. 27–28）**：逐槽验证 25 TDMA 帧 × 6 信道 × 15 时隙 = 2250；Lower Leg 为 75 BBSC (LC 0) + 300 RAC (LC 1) + 1750 DC (LC 2/4/6/8/10) + 125 DSCH (LC 3/5/7/9/11)；Upper Leg 为 75 BBSC (LC 12) + 150 RAC (LC 13, TDMA slots 3,5,7,9,11,13) + 150 ASC (LC 14, TDMA slots 4,6,8,10,12,14) + 1750 DC (LC 15..23) + 125 DSCH (LC 16..24)。
+  - **LC 释放与当前帧借用边界（§ A4-4.24–4.25）**：验证外部 `#4 (delay=1)` 占用的 LC 经连续 3 帧无续配自动释放；内部占用保持当前帧 + 后续 3 帧；开启 `enable_idle_lc_borrowing=True` 严格仅借用当前 TDMA 帧内空闲 LC 的剩余 DC 槽（5 空闲 LC = 70 槽，1 个占用剩 4 空闲 LC = 56 槽），绝不提前借用下一 TDMA 帧。
+  - **5 级 AIS/ASM 保护 RAC 选槽（§ A4-4.21.1）**：验证 Rule 1→2→3→4 累满 8 个候选即停止不引入 Rule 5，不足 8 个返回重排，无缝兼容 `SlotStateView`。
+  - **长报文 ARQ、ACM 与重分片（§ A4-4.7, § A4-4.17–4.18, Table 38）**：验证 `tdma_frame_delay=0` 拒绝、丢第 10 分片产生精确掩码 `0x0200`、单帧 `#13` 丢失靠下一帧 `mask_1` 恢复、连续 3 帧丢 `#13` 触发 `aborted_no_ack`、单分片重传超 3 次触发 `aborted_max_retries`、EDN 触发 `aborted_edn`、`mask!=0` 禁止 ACM 变阶、100 kHz 档 `19→18→17→18→19` 及精确字节重分片（216 / 486 / 684 B/frag），以及 ~20 NM 边缘海域端到端实时 ACM 调阶。
+  - **单船 1-LC 上限、服务区内外 S2S 与借用增益**：验证单船并发两会话峰值同时占用 LC ≤ 1；验证本船 2 个 AIS 冲突时 `#74` 准确缩减为 12 分片；验证服务区内 S2S 经岸站两跳中继 vs 区外直接 `#90→#4` 分配；40 船高并发突发短消息下 `enable_idle_lc_borrowing=True` 相比关闭 PDR 提升远超 15 个百分点；相同 `seed` 两次仿真 100% 逐字段复现。
+- **关键工程决策**：
+  - **下行 `#4` ASC 发射帧对齐**：岸站发起 Shore→Ship 下行长会话（含 S2S 中继第二跳）时，在 `#4` 真正经 Upper Leg ASC 发出的当帧 `tdma_frame` 才调用 `tx_sess.on_resource_allocated(alloc, tdma_frame)`，确保发射端与接收船对 `tdma_frame + delay` 的起始 TDMA 帧 100% 同步，消除在 TDMA slot 14 排队引起的跨帧错位。
+  - **分片头开销对齐**：M.2092-2 Tables 49–51 列有 14 字节有效字段 + 1 字节保留 Session ID；本引擎沿用 Phase 1 `core/constants.py` 中 `VDE_TER_FRAG_HEADER_BYTES = 14`（加 4 B CRC-32 = 18 B），保证 DES 仿真与 `analytics/bounds.py` 理论解析上限（216 / 486 / 684 B/slot）严格一致。
+
+---
+
+## 7. 已知限制与建模假设
 
 1. **物理层抽象**：采用时隙级功率、$C/(N_0+I_0)$、同频捕获与 Step/Sigmoid PER 映射，不执行逐采样点调制解调与 Turbo 迭代译码。
 2. **UTC 同步假设**：默认各船载终端具备直接 UTC 同步（±100 µs 内），暂不仿真全网无 GNSS 时的多级信号灯（Semaphore）时钟漂移。
@@ -126,11 +154,11 @@
 
 ---
 
-## 7. 下一阶段（Phase 4）新会话启动检查项
+## 8. 下一阶段（Phase 5）新会话启动检查项
 
-- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 3 实际 Commit Hash 并在 Phase 4 收尾时回填至第 1 节与第 5 节。
-- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（46 backend + 1 frontend）。
-- [ ] 阅读 `SPEC.md` 第 2.3 节及 `IMPLEMENT.md` 中 Phase 4 任务与 TDD 测试清单（必要时回查 `Recommendation ITU-R M.2092-2 (022026)...pdf` Annex 4 原文，重点核对 Tables 8, 34, 37–41, 49–51, Figs. 23, 27–30 及 § A4-4.1, § A4-4.7, § A4-4.17–4.22, § A4-4.25–4.26）。
-- [ ] 严格遵循 Red → Green → Refactor，先编写 `backend/tests/test_phase4_vde_ter.py` 覆盖：25 TDMA 帧 × 6 交织信道 × 15 时隙 = 2250 默认 Lower/Upper Leg Slotmap、短消息 `#92`（需 ACK 最多 3 次重传）与 `#93`（广播）、长报文会话 `#90 → #4 (delay≥1) → #74/#75/#76 (最多 14 分片) → #13`（3 帧冗余 ACK/NACK 掩码与连续 3 帧失联中止）、CQI/ACM 同带宽档降升速与重分片（面向 `BaseAcmPolicy` ABC）、单船 1-LC 上限与岸站控制区/区外船间直连、以及 `enable_idle_lc_borrowing` 空闲 LC 借用作 RAC 开关（连续 3 帧空闲释放 + 高并发短消息 PDR 增益）。
-- [ ] 复用 Phase 1 产出的 `LINK_ID_SPECS` (Link ID 11–19)、`VDE_TER_*` 常量、`BaseResourceScheduler` / `BaseAcmPolicy` / `BaseRacBackoffPolicy` / `ProtocolEngine` ABC、`sinr_to_cqi` 与 `evaluate_vdes_reception`，并无缝兼容 Phase 2/3 的 `SlotStateView`（供 § A4-4.21.1 5 级 AIS/ASM 保护选槽使用）。
-- [ ] 完成后确保 `vdes_sim.protocols.vde_ter` 覆盖率 ≥ 85%（关键状态机 ≥ 90%），更新 `PROCESS.md` 并执行 `feat(vde-ter): ...` 原子提交。
+- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 4 实际 Commit Hash 并在 Phase 5 收尾时回填至第 1 节与第 6 节。
+- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（56 backend + 1 frontend）。
+- [ ] 阅读 `SPEC.md` 第 2.4 节及 `IMPLEMENT.md` 中 Phase 5 任务与 TDD 测试清单（必要时回查 `Recommendation ITU-R M.2092-2 (022026)...pdf` Annex 5 原文，重点核对 Tables 9–11, 56–69, 72, 77–82, 90–91 及 Figs. 51–54）。
+- [ ] 严格遵循 Red → Green → Refactor，先编写 `backend/tests/test_phase5_vde_sat.py` 覆盖：频道对 A–F（含 Pair E UL `157.2125 MHz` Table 64 规范值）、3 子帧 810+720+720 = 2250 SBB Slotmap 与半双工/全双工 UL→DL Guard Slot 自动扣减（179 + 1 GS vs 180）、5-slot Link ID 20 与 M.2092-2 变长 `#37/#38`（Link ID 21–24）RAC 接入、MAC `#10` 动态 SI 窗口与 15 min 3 次限流、上行 `#20→#12→#30/#31/#32→#13` 200-burst 滑动窗口 ACK + 续配 + ACM/功控、下行 `#12→#30/#31/#32→#29` 6×5-slot DSCH 3 子帧冗余 ACK、以及 600 km LEO 过境仰角 + PFD 掩模自适应。
+- [ ] 复用 Phase 1 产出的 `LINK_ID_SPECS` (Link ID 20–29, 32–34)、`VDE_SAT_*` 常量、`compute_sat_downlink_budget` / `compute_sat_uplink_budget`、`leo_elevation_deg`、`clamp_sat_eirp_to_pfd` 与 `evaluate_vdes_reception`（含扩频 Gold 码干扰抑制），以及 Phase 4 已注册的 `BaseResourceScheduler` / `BaseAcmPolicy` / `BaseRacBackoffPolicy` 插件生态。
+- [ ] 完成后确保 `vdes_sim.protocols.vde_sat` 覆盖率 ≥ 85%（关键状态机 ≥ 90%），更新 `PROCESS.md` 并执行 `feat(vde-sat): ...` 原子提交。

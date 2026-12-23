@@ -191,7 +191,7 @@
   - **单工（Simplex）**：DC 与 DSCH 位于同一物理信道（Lower Leg）。
 - **默认 Slotmap（Figs. 27–28）**：
   - **Lower Leg (PC0)**：TDMA 0 内 TDMA slots `0..2` = **BBSC (LC 0)**（3 slots/frame），`3..14` = **RAC (LC 1)**（12 slots/frame）；TDMA 1..5 内 `0..13` = **DC**（14 slots/frame，LC 2/4/6/8/10），`14` = **DSCH**（1 slot/frame，LC 3/5/7/9/11）。
-  - **Upper Leg (PC1)**：TDMA 0 内 `0..2` = **BBSC (LC 12)**（3 slots/frame），`3..14` 交替为 **RAC (LC 13, 偶数位 6 slots)** 与 **ASC (LC 14, 奇数位 6 slots)**；TDMA 1..5 内 `0..13` = **DC**（LC 15/17/19/21/23），`14` = **DSCH**（LC 16/18/20/22/24）。
+  - **Upper Leg (PC1)**：TDMA 0 内 `0..2` = **BBSC (LC 12)**（3 slots/frame），`3..14` 交替为 **RAC (LC 13, TDMA slots 3,5,7,9,11,13 共 6 slots)** 与 **ASC (LC 14, TDMA slots 4,6,8,10,12,14 共 6 slots)**；TDMA 1..5 内 `0..13` = **DC**（LC 15/17/19/21/23），`14` = **DSCH**（LC 16/18/20/22/24）。
 
 #### 2.3.3 业务控制、短消息、长报文与特殊开关
 - **岸站控制区 vs 区外直连（§ A4-4.3, § A4-4.26）**：
