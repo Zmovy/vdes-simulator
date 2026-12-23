@@ -205,7 +205,7 @@ class ScenarioConfig(BaseModel):
     vde_sat: VdeSatConfig = Field(default_factory=VdeSatConfig)
     traffic: TrafficConfig = Field(default_factory=TrafficConfig)
     sla: SlaConfig = Field(default_factory=SlaConfig)
-    capture_waterfall_frames: int = Field(default=1, ge=0, le=5)
+    capture_waterfall_frames: int | None = Field(default=None, ge=0, le=120)
 
     @model_validator(mode="after")
     def _validate_mode_consistency(self) -> ScenarioConfig:

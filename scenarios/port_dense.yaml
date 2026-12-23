@@ -79,4 +79,3 @@ sla:
   max_avg_latency_s: 5.0
   max_p95_latency_s: 10.0
   max_ais_channel_load: 0.50
-capture_waterfall_frames: 1

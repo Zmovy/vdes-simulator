@@ -238,10 +238,16 @@ class SlotWaterfallEvent(BaseModel):
     num_slots: int = 1
 
 
+DEFAULT_MAX_WATERFALL_FRAMES: int = 12
+DEFAULT_MAX_WATERFALL_EVENTS_PER_FRAME: int = 4000
+
+
 class WaterfallData(BaseModel):
     """Per-frame 2250-slot waterfall payload across all physical/logical RF lanes."""
 
+    total_frames: int = 1
     captured_frames: list[int] = Field(default_factory=list)
+    frame_event_counts: dict[int, int] = Field(default_factory=dict)
     lanes: list[str] = Field(
         default_factory=lambda: [
             "ais1",
@@ -454,9 +460,16 @@ class _ActiveAirBurst:
 class VdesSimulator:
     """Unified full-stack & standalone VDES/AIS Slot-Stepped DES Simulator."""
 
-    def __init__(self, config: ScenarioConfig, *, seed: int | None = None) -> None:
+    def __init__(
+        self,
+        config: ScenarioConfig,
+        *,
+        seed: int | None = None,
+        max_waterfall_events_per_frame: int = DEFAULT_MAX_WATERFALL_EVENTS_PER_FRAME,
+    ) -> None:
         self.config = config
         self.seed = config.seed if seed is None else seed
+        self.max_waterfall_events_per_frame = max(1, int(max_waterfall_events_per_frame))
         self.rng = np.random.default_rng(self.seed)
         self.phy_rng = np.random.default_rng(self.seed + 31337)
         self.traffic_rng = np.random.default_rng(self.seed + 65537)
@@ -790,10 +803,14 @@ class VdesSimulator:
         active_sat_ul: list[_ActiveAirBurst] = []
         active_sat_dl: list[_ActiveAirBurst] = []
 
-        # Telemetry & waterfall buffers
+        # Telemetry & waterfall buffers (per-frame independent quota so frame 0 never starves later frames)
         waterfall_events: list[SlotWaterfallEvent] = []
-        captured_frames: set[int] = set()
-        max_wf_frame = cfg.capture_waterfall_frames
+        frame_event_counts: dict[int, int] = {}
+        max_wf_frame = (
+            min(duration_frames, DEFAULT_MAX_WATERFALL_FRAMES)
+            if cfg.capture_waterfall_frames is None
+            else min(duration_frames, cfg.capture_waterfall_frames)
+        )
 
         latencies_by_sub: dict[SubsystemType, list[float]] = {s: [] for s in SubsystemType}
         self_interf_by_sub: dict[SubsystemType, int] = {s: 0 for s in SubsystemType}
@@ -1006,13 +1023,13 @@ class VdesSimulator:
 
             capture_wf = frame < max_wf_frame
             if capture_wf:
-                captured_frames.add(frame)
+                frame_event_counts.setdefault(frame, 0)
 
             for prop, reason in preempted:
                 eng = self._engines.get(prop.subsystem)
                 if eng is not None:
                     eng.on_tx_preempted(prop, reason, ctx)
-                if capture_wf and len(waterfall_events) < 6000:
+                if capture_wf and frame_event_counts[frame] < self.max_waterfall_events_per_frame:
                     waterfall_events.append(
                         SlotWaterfallEvent(
                             frame=frame,
@@ -1027,6 +1044,7 @@ class VdesSimulator:
                             num_slots=prop.num_slots,
                         )
                     )
+                    frame_event_counts[frame] += 1
 
             granted_by_sub: dict[SubsystemType, list[TxProposal]] = {s: [] for s in SubsystemType}
             wf_idx_by_prop_id: dict[int, int] = {}
@@ -1058,7 +1076,7 @@ class VdesSimulator:
                 if is_signaling:
                     signaling_slots_used += prop.num_slots
 
-                if capture_wf and len(waterfall_events) < 6000:
+                if capture_wf and frame_event_counts[frame] < self.max_waterfall_events_per_frame:
                     init_status = (
                         "signaling" if is_signaling else ("retransmit" if is_retx else "success")
                     )
@@ -1077,6 +1095,7 @@ class VdesSimulator:
                             num_slots=prop.num_slots,
                         )
                     )
+                    frame_event_counts[frame] += 1
 
             # --------------------------------------------------------------
             # Stage 4: Vectorized PHY Propagation, Capture & Self-Interference
@@ -1688,7 +1707,8 @@ class VdesSimulator:
             self_interf_by_sub=self_interf_by_sub,
             signaling_slots_used=signaling_slots_used,
             waterfall_events=waterfall_events,
-            captured_frames=sorted(captured_frames),
+            captured_frames=sorted(frame_event_counts.keys()),
+            frame_event_counts=frame_event_counts,
             vde_ter_link_id_counts=vde_ter_link_id_counts,
             sat_elevation_samples=sat_elevation_samples,
             ais_sat_msg27_decoded=ais_sat_msg27_decoded,
@@ -1705,6 +1725,7 @@ class VdesSimulator:
         signaling_slots_used: int,
         waterfall_events: list[SlotWaterfallEvent],
         captured_frames: list[int],
+        frame_event_counts: dict[int, int],
         vde_ter_link_id_counts: dict[str, int],
         sat_elevation_samples: list[dict[str, float]],
         ais_sat_msg27_decoded: int,
@@ -1949,6 +1970,11 @@ class VdesSimulator:
             theoretical_bounds=bounds,
             efficiency_attribution=attribution,
             latency_cdf=_build_latency_cdf(all_latencies),
-            waterfall=WaterfallData(captured_frames=captured_frames, events=waterfall_events),
+            waterfall=WaterfallData(
+                total_frames=duration_frames,
+                captured_frames=captured_frames,
+                frame_event_counts=frame_event_counts,
+                events=waterfall_events,
+            ),
             diagnostics=diag,
         )

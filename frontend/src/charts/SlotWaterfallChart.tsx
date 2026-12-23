@@ -1,5 +1,10 @@
 import { useMemo, useState } from "react";
-import type { EChartsOption } from "echarts";
+import * as echarts from "echarts";
+import type {
+  CustomSeriesRenderItemAPI,
+  CustomSeriesRenderItemParams,
+  EChartsOption,
+} from "echarts";
 import type { SlotWaterfallEvent, WaterfallData, WaterfallEventStatus } from "../api/types";
 import type { ThemeMode } from "../utils/labels";
 import { buildBaseTooltip, getChartPalette } from "./chartTheme";
@@ -42,6 +47,33 @@ export const WATERFALL_STATUS_META: Record<
   self_interference: { label: "半双工自干扰", color: "#be185d" },
 };
 
+/**
+ * Draw order from bottom (lowest z) to top (highest z):
+ * abnormal/critical events render on top of green success bursts so dense full-frame
+ * views never hide collisions, preemptions, self-interference, or ARQ retransmissions.
+ */
+export const WATERFALL_DRAW_ORDER: readonly WaterfallEventStatus[] = [
+  "quiet",
+  "success",
+  "signaling",
+  "retransmit",
+  "preempted",
+  "self_interference",
+  "collision",
+];
+
+const STATUS_Z_INDEX: Record<WaterfallEventStatus, number> = {
+  quiet: 2,
+  success: 3,
+  signaling: 4,
+  retransmit: 5,
+  preempted: 6,
+  self_interference: 7,
+  collision: 8,
+};
+
+const MIN_VISIBLE_BAR_PX = 1.8;
+
 function getStatusColor(status: WaterfallEventStatus, theme: ThemeMode): string {
   const p = getChartPalette(theme);
   switch (status) {
@@ -62,11 +94,37 @@ function getStatusColor(status: WaterfallEventStatus, theme: ThemeMode): string 
   }
 }
 
+export function formatFrameTimeRange(frameIndex: number): string {
+  const pad = (val: number) => String(Math.max(0, val)).padStart(2, "0");
+  return `${pad(frameIndex)}:00–${pad(frameIndex + 1)}:00`;
+}
+
 const ALL_STATUSES = Object.keys(WATERFALL_STATUS_META) as WaterfallEventStatus[];
 
 export interface SlotWaterfallChartProps {
   waterfall: WaterfallData | null;
   theme?: ThemeMode;
+}
+
+interface CoordRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function clipRectToCoordSys(target: CoordRect, bounds: CoordRect): CoordRect | undefined {
+  if (typeof echarts.graphic?.clipRectByRect === "function") {
+    return echarts.graphic.clipRectByRect(target, bounds);
+  }
+  const x = Math.max(target.x, bounds.x);
+  const x2 = Math.min(target.x + target.width, bounds.x + bounds.width);
+  const y = Math.max(target.y, bounds.y);
+  const y2 = Math.min(target.y + target.height, bounds.y + bounds.height);
+  if (x2 >= x && y2 >= y) {
+    return { x, y, width: x2 - x, height: y2 - y };
+  }
+  return undefined;
 }
 
 export function buildSlotWaterfallOption(
@@ -90,21 +148,75 @@ export function buildSlotWaterfallOption(
     byStatus.get(ev.status)?.push(ev);
   }
 
-  const series = ALL_STATUSES.map((status) => {
+  const series = WATERFALL_DRAW_ORDER.map((status) => {
     const meta = WATERFALL_STATUS_META[status];
     const items = byStatus.get(status) ?? [];
+    const fillColor = getStatusColor(status, theme);
+
     return {
       name: meta.label,
-      type: "scatter" as const,
-      symbol: "rect",
-      symbolSize: (val: number[]) => [Math.max(4, Math.min(28, (val[2] || 1) * 4)), 14],
-      itemStyle: { color: getStatusColor(status, theme), opacity: 0.92 },
-      large: true,
-      largeThreshold: 500,
-      data: items.map((ev) => ({
-        value: [ev.slot, laneIdxByName.get(ev.lane) ?? 0, ev.num_slots],
-        meta: ev,
-      })),
+      type: "custom" as const,
+      clip: true,
+      z: STATUS_Z_INDEX[status],
+      progressive: 0,
+      encode: {
+        x: [0, 3],
+        y: 1,
+      },
+      renderItem: (
+        params: CustomSeriesRenderItemParams,
+        api: CustomSeriesRenderItemAPI
+      ) => {
+        const startSlot = Number(api.value(0));
+        const laneIdx = Number(api.value(1));
+        const numSlots = Math.max(1, Number(api.value(2)) || 1);
+        const endSlot = startSlot + numSlots;
+
+        // Left-aligned [start_slot, start_slot + num_slots] in pixel space
+        const startCoord = api.coord([startSlot, laneIdx]);
+        const endCoord = api.coord([endSlot, laneIdx]);
+        const rawStartX = startCoord[0];
+        const rawEndX = endCoord[0];
+        const rawSpan = Math.max(0, rawEndX - rawStartX);
+        const oneSlotPx = rawSpan / numSlots;
+        const gap = oneSlotPx >= 6 ? 1 : oneSlotPx >= 3 ? 0.5 : 0;
+        const width = Math.max(MIN_VISIBLE_BAR_PX, rawSpan - gap);
+
+        const bandSize = api.size ? api.size([0, 1]) : [0, 32];
+        const bandHeight = Array.isArray(bandSize) ? Number(bandSize[1]) : 32;
+        const barHeight = Math.max(10, Math.min(20, bandHeight * 0.54));
+        const y = startCoord[1] - barHeight / 2;
+
+        const coordSys = params.coordSys as unknown as CoordRect | undefined;
+        const rawRect: CoordRect = { x: rawStartX, y, width, height: barHeight };
+        const clipped = coordSys ? clipRectToCoordSys(rawRect, coordSys) : rawRect;
+
+        if (!clipped || clipped.width <= 0 || clipped.height <= 0) {
+          return;
+        }
+
+        return {
+          type: "rect" as const,
+          shape: {
+            x: clipped.x,
+            y: clipped.y,
+            width: clipped.width,
+            height: clipped.height,
+            r: clipped.width >= 4 ? 1.5 : 0,
+          },
+          style: {
+            fill: fillColor,
+            opacity: 0.92,
+          },
+        };
+      },
+      data: items.map((ev) => {
+        const span = Math.max(1, ev.num_slots || 1);
+        return {
+          value: [ev.slot, laneIdxByName.get(ev.lane) ?? 0, span, ev.slot + span],
+          meta: ev,
+        };
+      }),
     };
   });
 
@@ -117,22 +229,25 @@ export function buildSlotWaterfallOption(
         const param = params as { data?: { meta?: SlotWaterfallEvent } };
         const ev = param.data?.meta;
         if (!ev) return "";
+        const span = Math.max(1, ev.num_slots || 1);
+        const endSlot = Math.min(2249, ev.slot + span - 1);
+        const slotDesc = span > 1 ? `${ev.slot}–${endSlot}` : `${ev.slot}`;
         const hexslot = Math.floor(ev.slot / 6);
         const tdmaCh = ev.slot % 6;
         return [
           `<div style="font-weight:600;margin-bottom:4px">${WATERFALL_LANE_LABELS[ev.lane] ?? ev.lane} · ${WATERFALL_STATUS_META[ev.status].label}</div>`,
-          `<div>UTC 第 ${ev.frame} 帧 · 时隙 ${ev.slot} / 2249（Hexslot ${hexslot}，TDMA 信道 ${tdmaCh}）</div>`,
-          `<div>发射节点：#${ev.tx_node_id}（MMSI ${ev.mmsi}）· 占槽 ${ev.num_slots} 个</div>`,
+          `<div>UTC 第 ${ev.frame} 帧（${formatFrameTimeRange(ev.frame)}）· 时隙 ${slotDesc} / 2249（Hexslot ${hexslot}，TDMA 信道 ${tdmaCh}）</div>`,
+          `<div>发射节点：#${ev.tx_node_id}（MMSI ${ev.mmsi}）· 占槽 ${span} 个</div>`,
           `<div>Link ID：${ev.link_id ?? "—"} · SINR：${ev.sinr_db !== null ? `${ev.sinr_db} dB` : "—"}</div>`,
           `<div>消息类型：${ev.msg_type || ev.subsystem}</div>`,
         ].join("");
       },
     },
-    grid: { left: 158, right: 24, top: 18, bottom: 74 },
+    grid: { left: 176, right: 24, top: 18, bottom: 76 },
     xAxis: {
       type: "value",
       min: 0,
-      max: 2249,
+      max: 2250,
       name: "UTC 帧时隙编号（0 – 2249 · 26.67 ms/槽）",
       nameLocation: "middle",
       nameGap: 28,
@@ -150,12 +265,13 @@ export function buildSlotWaterfallOption(
         show: true,
         areaStyle: { color: [p.splitAreaEven, p.splitAreaOdd] },
       },
-      axisLabel: { color: p.textPrimary, fontSize: 11 },
+      axisLabel: { color: p.textPrimary, fontSize: 11, margin: 12 },
     },
     dataZoom: [
       {
         type: "slider",
         xAxisIndex: 0,
+        filterMode: "none",
         bottom: 8,
         height: 22,
         borderColor: p.dataZoomBorder,
@@ -166,6 +282,7 @@ export function buildSlotWaterfallOption(
       {
         type: "inside",
         xAxisIndex: 0,
+        filterMode: "none",
       },
     ],
     series,
@@ -173,13 +290,45 @@ export function buildSlotWaterfallOption(
 }
 
 export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfallChartProps) {
-  const frames = waterfall?.captured_frames.length ? waterfall.captured_frames : [0];
+  const frames = useMemo(() => {
+    if (!waterfall) return [0];
+    if (waterfall.captured_frames.length > 0) {
+      return waterfall.captured_frames;
+    }
+    const total = waterfall.total_frames ?? 1;
+    return total > 0 ? Array.from({ length: total }, (_, idx) => idx) : [0];
+  }, [waterfall]);
+
   const [selectedFrame, setSelectedFrame] = useState<number>(frames[0]);
   const [enabledStatuses, setEnabledStatuses] = useState<Set<WaterfallEventStatus>>(
     () => new Set(ALL_STATUSES)
   );
 
   const activeFrame = frames.includes(selectedFrame) ? selectedFrame : frames[0];
+  const activeFrameIdx = frames.indexOf(activeFrame);
+
+  const eventCountByFrame = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const f of frames) {
+      counts.set(f, 0);
+    }
+    if (!waterfall) return counts;
+    if (waterfall.frame_event_counts) {
+      for (const [k, v] of Object.entries(waterfall.frame_event_counts)) {
+        const parsed = Number(k);
+        if (!Number.isNaN(parsed)) {
+          counts.set(parsed, v);
+        }
+      }
+      return counts;
+    }
+    for (const ev of waterfall.events) {
+      counts.set(ev.frame, (counts.get(ev.frame) ?? 0) + 1);
+    }
+    return counts;
+  }, [waterfall, frames]);
+
+  const rawFrameEventCount = eventCountByFrame.get(activeFrame) ?? 0;
 
   const frameEventCount = useMemo(() => {
     if (!waterfall) return 0;
@@ -187,6 +336,11 @@ export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfall
       (ev) => ev.frame === activeFrame && enabledStatuses.has(ev.status)
     ).length;
   }, [waterfall, activeFrame, enabledStatuses]);
+
+  const chartOption = useMemo(() => {
+    if (!waterfall) return null;
+    return buildSlotWaterfallOption(waterfall, activeFrame, enabledStatuses, theme);
+  }, [waterfall, activeFrame, enabledStatuses, theme]);
 
   const toggleStatus = (status: WaterfallEventStatus) => {
     setEnabledStatuses((prev) => {
@@ -200,7 +354,7 @@ export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfall
     });
   };
 
-  if (!waterfall) {
+  if (!waterfall || !chartOption) {
     return (
       <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-surface-dark/40 p-10 text-center text-xs text-slate-500 dark:text-slate-400">
         尚未采集到 2250 时隙瀑布数据。请先运行单次仿真或扫参分析以查看多通道射频时隙占用。
@@ -208,35 +362,95 @@ export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfall
     );
   }
 
+  const totalFrames = waterfall.total_frames ?? frames.length;
+  const useCompactSelect = frames.length > 5;
+
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-surface-dark p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             2250 时隙多信道占用瀑布图（60 s UTC 帧）
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            第 {activeFrame} 帧共 {frameEventCount} 条射频事件 · 支持鼠标滚轮或拖动底部滑块缩放至单
-            Hexslot（6 时隙）或单时隙（26.67 ms）
+            第 {activeFrame} 帧共 {frameEventCount} 条射频事件（{formatFrameTimeRange(activeFrame)}
+            ）· 支持鼠标滚轮或拖动底部滑块缩放至单 Hexslot（6 时隙）或单时隙（26.67 ms）
           </p>
         </div>
 
-        {/* Frame selector */}
-        <div className="flex items-center gap-1.5" role="group" aria-label="选择已采集 UTC 帧">
-          {frames.map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setSelectedFrame(f)}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors tabular-nums ${
-                f === activeFrame
-                  ? "border-blue-600 dark:border-blue-400 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300"
-                  : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-              }`}
+        {/* Multi-frame UTC switcher + semantic explanation */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+            每帧 = 1 分钟 UTC（2250 时隙）
+            {totalFrames > frames.length ? ` · 已采集前 ${frames.length}/${totalFrames} 帧` : ""}
+          </span>
+
+          {useCompactSelect ? (
+            <div className="flex items-center gap-1" role="group" aria-label="选择已采集 UTC 帧">
+              <button
+                type="button"
+                disabled={activeFrameIdx <= 0}
+                onClick={() => {
+                  if (activeFrameIdx > 0) setSelectedFrame(frames[activeFrameIdx - 1]);
+                }}
+                className="px-2 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40 transition-colors"
+              >
+                上一帧
+              </button>
+              <select
+                aria-label="选择 UTC 帧"
+                value={activeFrame}
+                onChange={(e) => setSelectedFrame(Number(e.target.value))}
+                className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-canvas-dark px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+              >
+                {frames.map((f) => {
+                  const cnt = eventCountByFrame.get(f) ?? 0;
+                  return (
+                    <option key={f} value={f}>
+                      第 {f} 帧 ({formatFrameTimeRange(f)}) · {cnt} 条
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                disabled={activeFrameIdx < 0 || activeFrameIdx >= frames.length - 1}
+                onClick={() => {
+                  if (activeFrameIdx >= 0 && activeFrameIdx < frames.length - 1) {
+                    setSelectedFrame(frames[activeFrameIdx + 1]);
+                  }
+                }}
+                className="px-2 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-slate-700 dark:text-slate-200 hover:border-blue-500 disabled:opacity-40 transition-colors"
+              >
+                下一帧
+              </button>
+            </div>
+          ) : (
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="选择已采集 UTC 帧"
             >
-              第 {f} 帧
-            </button>
-          ))}
+              {frames.map((f) => {
+                const cnt = eventCountByFrame.get(f) ?? 0;
+                return (
+                  <button
+                    key={f}
+                    type="button"
+                    title={`UTC 第 ${f} 帧 (${formatFrameTimeRange(f)}) · ${cnt} 条射频事件`}
+                    onClick={() => setSelectedFrame(f)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors tabular-nums ${
+                      f === activeFrame
+                        ? "border-blue-600 dark:border-blue-400 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                        : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-subtle-dark text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    第 {f} 帧 ({formatFrameTimeRange(f)})
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -266,10 +480,17 @@ export function SlotWaterfallChart({ waterfall, theme = "light" }: SlotWaterfall
         })}
       </div>
 
-      <EChartBox
-        option={buildSlotWaterfallOption(waterfall, activeFrame, enabledStatuses, theme)}
-        height={440}
-      />
+      {rawFrameEventCount === 0 ? (
+        <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-subtle-dark/40 px-3.5 py-2 text-xs text-slate-500 dark:text-slate-400">
+          第 {activeFrame} 帧（{formatFrameTimeRange(activeFrame)}）：本帧无射频事件。
+        </div>
+      ) : frameEventCount === 0 ? (
+        <div className="rounded-lg border border-dashed border-amber-200 dark:border-amber-500/30 bg-amber-50/60 dark:bg-amber-500/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
+          当前状态筛选条件下无匹配事件（本帧共有 {rawFrameEventCount} 条原始射频事件）。
+        </div>
+      ) : null}
+
+      <EChartBox option={chartOption} height={440} />
     </div>
   );
 }

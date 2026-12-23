@@ -174,7 +174,7 @@ export interface ScenarioConfig {
   vde_sat: VdeSatConfig;
   traffic: TrafficConfig;
   sla: SlaConfig;
-  capture_waterfall_frames: number;
+  capture_waterfall_frames: number | null;
 }
 
 export interface ScenarioSummary {
@@ -280,7 +280,9 @@ export interface SlotWaterfallEvent {
 }
 
 export interface WaterfallData {
+  total_frames?: number;
   captured_frames: number[];
+  frame_event_counts?: Record<string, number>;
   lanes: string[];
   events: SlotWaterfallEvent[];
 }

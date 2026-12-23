@@ -295,3 +295,58 @@ class TestUnifiedVdesSimulator:
         assert pl_s > 60.0
         zero_shadow = LogNormalShadowingWrapper(std_db=0.0, seed=7)
         assert zero_shadow.path_loss_db(10.0, 162.0) > 60.0
+
+    def test_multi_frame_waterfall_captures_all_frames_with_per_frame_quota(self) -> None:
+        """3-minute simulation must return all 3 frames [0, 1, 2] without frame 0 starving later frames."""
+        from vdes_sim.scenarios.loader import load_preset_scenario
+
+        base_sat = load_preset_scenario("open_ocean_sat")
+        assert base_sat.duration_frames == 3
+        # Default preset must not artificially truncate waterfall capture to frame 0 only
+        assert base_sat.capture_waterfall_frames is None or base_sat.capture_waterfall_frames >= 3
+
+        fast_sat = base_sat.model_copy(
+            update={
+                "topology": base_sat.topology.model_copy(update={"num_vessels": 20}),
+            }
+        )
+        res = VdesSimulator(fast_sat).run()
+
+        assert res.duration_frames == 3
+        assert res.waterfall.total_frames == 3
+        assert res.waterfall.captured_frames == [0, 1, 2]
+        assert set(res.waterfall.frame_event_counts.keys()) == {0, 1, 2}
+        for f_idx in (0, 1, 2):
+            ev_in_frame = [ev for ev in res.waterfall.events if ev.frame == f_idx]
+            assert len(ev_in_frame) > 0
+            assert res.waterfall.frame_event_counts[f_idx] == len(ev_in_frame)
+
+        # Verify tight per-frame event quota caps each frame independently instead of global starvation
+        capped_res = VdesSimulator(fast_sat, max_waterfall_events_per_frame=25).run()
+        assert capped_res.waterfall.captured_frames == [0, 1, 2]
+        for f_idx in (0, 1, 2):
+            ev_in_frame = [ev for ev in capped_res.waterfall.events if ev.frame == f_idx]
+            assert 0 < len(ev_in_frame) <= 25
+            assert capped_res.waterfall.frame_event_counts[f_idx] == len(ev_in_frame)
+
+    def test_multi_frame_waterfall_preserves_empty_frames(self) -> None:
+        """Even frames with 0 RF events must remain present in captured_frames and frame_event_counts."""
+        silent_cfg = ScenarioConfig(
+            id="silent_asm_2min",
+            name="Silent 2-min ASM",
+            mode=SimulationMode.STANDALONE,
+            standalone_subsystem=SubsystemType.ASM,
+            duration_frames=2,
+            seed=7,
+            topology=TopologyConfig(num_vessels=3, area_radius_nm=5.0),
+            ais=AisConfig(enabled=False),
+            asm=AsmConfig(enabled=True, skip_init_listen=True),
+            vde_ter=VdeTerConfig(enabled=False),
+            vde_sat=VdeSatConfig(enabled=False),
+            traffic=TrafficConfig(asm_short_rate_per_vessel_per_min=0.0),
+        )
+        res = VdesSimulator(silent_cfg).run()
+        assert res.waterfall.total_frames == 2
+        assert res.waterfall.captured_frames == [0, 1]
+        assert res.waterfall.frame_event_counts == {0: 0, 1: 0}
+        assert res.waterfall.events == []

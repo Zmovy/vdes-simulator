@@ -119,7 +119,11 @@ class SweepRunner:
             cfg_p = set_nested_param(base, request.parameter_path, val)
             cfg_dict = cfg_p.model_dump(mode="json")
             for s_idx, seed in enumerate(seeds):
-                keep_wf = p_idx == rep_point_idx and s_idx == 0 and base.capture_waterfall_frames > 0
+                keep_wf = (
+                    p_idx == rep_point_idx
+                    and s_idx == 0
+                    and (base.capture_waterfall_frames is None or base.capture_waterfall_frames > 0)
+                )
                 tasks.append((p_idx, s_idx, cfg_dict, seed, keep_wf))
 
         # Outcomes indexed by point_idx -> list of per-seed dicts sorted by seed_idx

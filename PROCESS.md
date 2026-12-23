@@ -16,7 +16,8 @@
 | **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Completed` | `65 passed` (2.77s, **91% VDE-SAT cov**) | `1 passed` + `build OK` | `protocols/vde_sat/` | `deece0f` |
 | **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Completed` | `82 passed` (24.47s, **95% total cov**) | `1 passed` + `build OK` | `coupling/`, `scenarios/`, `sweep/`, `api/` | `4025adb` |
 | **Phase 7** | React + ECharts 交互式可视化工作台 | `Completed` | `82 passed` (6.81s) | `12 passed` + `build OK` | `frontend/src/{api,stores,components,charts,pages}` | `caf8c36` |
-| **Phase 7.1** | 工作台 UI/UX 全面重构与全站中文化 | `Completed` | `82 passed` | `13 passed` + `build OK` | 浅/深双主题、全站中文工程术语、信息架构重构、4 页图表精修与实机验收 | `refactor(frontend)` (本次提交) |
+| **Phase 7.1** | 工作台 UI/UX 全面重构与全站中文化 | `Completed` | `82 passed` | `13 passed` + `build OK` | 浅/深双主题、全站中文工程术语、信息架构重构、4 页图表精修与实机验收 | `03a9dec` |
+| **Phase 7.2** | 2250 时隙瀑布图裁剪、亚像素可见性与多帧遥测修复 | `Completed` | `84 passed` | `14 passed` + `build OK` | 后端逐帧独立配额多帧采集、`custom` 左对齐与 `clipRectByRect` 裁剪、最小可见宽度与 z 层级、多帧 UTC 切换器 | `fix(waterfall)` (本次提交) |
 
 ---
 
@@ -232,6 +233,18 @@
   - 时延 CDF 图右侧留白扩至 `64px` 并采用线性分位插值与 KPI P95 口径对齐，彻底消除 `P50`/`P95` 裁切；
   - 容量效率折损归因图重构为「横向预算堆叠条 + 6 项中文图例与 `kbps`/占比明细卡片」，清晰呈现各损耗环节；
   - 2250 时隙瀑布图、子系统协议诊断、YAML/JSON 校验弹窗与报告导出页均完成全中文双主题适配，并经本地后端+前端联调在真实浏览器 `1440×900` 视口下完成两轮视觉复检。
+
+### 9.2 Phase 7.2 2250 时隙多信道占用瀑布图专项修复记录
+
+- **问题 1（时隙 0 蓝色色块向左溢出遮挡 Y 轴标签）**：将 `frontend/src/charts/SlotWaterfallChart.tsx` 由居中的 `scatter` 重构为左对齐的 `custom` 系列，按 `[start_slot, start_slot + num_slots]` 向右绘制，开启 `clip: true` 并在 `renderItem` 中使用 `echarts.graphic.clipRectByRect` 严格裁剪至 `params.coordSys` 绘图区内；同步将 `grid.left` 扩至 `176`、`yAxis.axisLabel.margin` 设为 `12`，彻底消除左侧标签遮挡。
+- **问题 2（0–2250 全览模式下 1-slot 绿色事件不可见）**：移除 `scatter` 的 `large: true` 降级路径，并在 `custom` 系列的 `renderItem` 中为每个事件保障最小可见像素宽度（`Math.max(1.8, rawSpan - gap)`，放大时自动保留 `0.5–1 px` 时隙间隙）；按 `z` 层级将同频冲突、半双工自干扰、跨系统抢占、ARQ 重传置于普通绿色成功发射之上绘制；将两个 `dataZoom` 的 `filterMode` 统一设为 `'none'`，防止跨视图边界的多时隙突发被意外过滤。
+- **问题 3（多帧仿真仅返回第 0 帧与帧切换器语义优化）**：
+  - 后端将 `ScenarioConfig.capture_waterfall_frames` 默认值改为 `None`（默认采集全部仿真帧，上限 `12` 帧），移除 4 个内置 YAML 场景中的硬编码 `capture_waterfall_frames: 1`；将 `VdesSimulator` 的瀑布图事件上限由全局 6000 条改为每帧独立配额 `4000` 条（防止第 0 帧吃光配额导致后续帧为空），并在 `WaterfallData` 中新增 `total_frames` 与 `frame_event_counts` 字段（保留 0 事件空帧）。
+  - 前端升级帧切换器：附带 `每帧 = 1 分钟 UTC（2250 时隙）` 说明，≤5 帧展示带时间区间的分段按钮（如 `第 0 帧 (00:00–01:00)`、`第 1 帧 (01:00–02:00)`、`第 2 帧 (02:00–03:00)`），>5 帧切换为紧凑下拉框 + `上一帧`/`下一帧` 快捷按钮，空帧正常可选并提示“本帧无射频事件”。
+- **验证结果**：
+  - 后端新增多帧采集、逐帧配额隔离与空帧保留 TDD 用例，`uv run --directory backend pytest -v` → **84 passed**；
+  - 前端新增 `SlotWaterfallChart` 左对齐、最小宽度、绘图区裁剪、z 层级与多帧/多于 5 帧切换 TDD 用例，`npm --prefix frontend test` → **14 passed**，`npm --prefix frontend run build` → **成功**；
+  - 实机浏览器运行「远洋开阔海域卫星覆盖（3 分钟 / 6750 时隙）」单次仿真，截图确认时隙 0 零溢出、全览态 1-slot 绿色与红/蓝事件清晰可见、第 0/1/2 帧（1380 / 1307 / 1297 条事件）切换顺畅、缩放裁剪干净。
 
 ---
 
