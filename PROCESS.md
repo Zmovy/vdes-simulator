@@ -14,8 +14,8 @@
 | **Phase 3** | ASM 协议引擎（ITU-R M.2092-2 Annex 3） | `Completed` | `46 passed` (2.11s, **95% ASM cov**) | `1 passed` + `build OK` | `protocols/asm/` | `881c9c3` |
 | **Phase 4** | VDE-TER 协议引擎（ITU-R M.2092-2 Annex 4） | `Completed` | `56 passed` (2.54s, **94% VDE-TER cov**) | `1 passed` + `build OK` | `protocols/vde_ter/` | `849e003` |
 | **Phase 5** | VDE-SAT 协议引擎（ITU-R M.2092-2 Annex 5） | `Completed` | `65 passed` (2.77s, **91% VDE-SAT cov**) | `1 passed` + `build OK` | `protocols/vde_sat/` | `deece0f` |
-| **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Completed` | `82 passed` (24.47s, **95% total cov**) | `1 passed` + `build OK` | `coupling/`, `scenarios/`, `sweep/`, `api/` | `feat(coupling-api)` (本阶段提交) |
-| **Phase 7** | React + ECharts 交互式可视化工作台 | `Pending` | — | — | `frontend/src/{api,stores,components,charts}` | — |
+| **Phase 6** | 全栈耦合仲裁、预设场景、扫参引擎与 FastAPI | `Completed` | `82 passed` (24.47s, **95% total cov**) | `1 passed` + `build OK` | `coupling/`, `scenarios/`, `sweep/`, `api/` | `4025adb` |
+| **Phase 7** | React + ECharts 交互式可视化工作台 | `Completed` | `82 passed` (6.81s) | `12 passed` + `build OK` | `frontend/src/{api,stores,components,charts,pages}` | `feat(frontend)` (本阶段提交) |
 
 ---
 
@@ -177,6 +177,7 @@
 
 ## 8. Phase 6 执行记录（全栈耦合仲裁、预设场景、扫参引擎与 FastAPI）
 
+- **Commit Hash**：`4025adb`
 - **交付文件清单**：
   - `backend/src/vdes_sim/coupling/arbiter.py`（`TransceiverArbiter`：严格执行 ITU-R M.2092-2 § A4-4.19.1 / Annex 6 § A6-4 的 `P1 AIS > P2 ASM > P3 VDE-TER (TBB 区内) > P4 VDE-SAT` 单发仲裁、M.1371-6 § A2-2.11.1 AIS 邻槽异信道 25 ms 切换保护、TBB 覆盖区内共享频段 Pair C–F 保护 vs 专用 Pair A/B 放行、AIS 中途抢占低优先级多时隙突发、共址半双工自干扰 RX 阻塞；`SharedSlotLedger`：跨 4 大引擎的懒加载脏标记缓存 2250 时隙共享账本，同时兼容 `get_view(node_id)` 与 VDE-SAT `get_state(node_id, ch, slot)`）
   - `backend/src/vdes_sim/coupling/simulator.py`（`VdesSimulator` 统一驱动 Standalone & Coupled 5 阶段同步步进 DES 管线、内置 `PoissonTrafficGenerator` / `PeriodicTrafficGenerator` / `BurstStormTrafficGenerator` 与 `LogNormalShadowingWrapper` 插件注册、全链路 2250 时隙瀑布遥测与 SPEC.md § 5.3 效率折损归因）
@@ -199,7 +200,30 @@
 
 ---
 
-## 9. 已知限制与建模假设
+## 9. Phase 7 执行记录（React + TypeScript + ECharts 交互式可视化工作台与全栈验收）
+
+- **交付文件清单**：
+  - `frontend/src/api/{types.ts, client.ts, ws.ts}`（与后端 `/api/v1/*` Pydantic v2 契约 1:1 严格对齐的 TypeScript Strict 类型、REST 客户端、Blob 文件下载与 `/api/v1/ws/jobs/{job_id}` WebSocket 进度订阅器）
+  - `frontend/src/stores/workbenchStore.ts`（基于 React 18 `useSyncExternalStore` 的轻量化零额外依赖状态管理，维护后端健康状态、4 预设场景与插件目录、实时场景编辑、自动刷新 `/api/v1/analytics/bounds`、单次仿真与多进程扫参提交流、WS 实时进度与结果缓存）
+  - `frontend/src/components/{HeaderBar.tsx, ScenarioPanel.tsx, SlaConfigPanel.tsx, YamlModal.tsx, ExportBar.tsx}`（深色射频/海事工程仪表盘顶栏、4 预设场景一键切换卡片、Standalone vs Coupled 模式切换、VDE-TER 空闲 LC 借用 § A4-4.25 开关、VDE-SAT `#37/#38` M.2092-2 变长短消息开关、插件下拉选择、SLA 门限与实时 ITU 解析上限面板、实时调用 `/api/v1/scenarios/validate` 的 YAML/JSON 导入校验弹窗与 CSV/JSON/Markdown 一键导出栏）
+  - `frontend/src/charts/{EChartBox.tsx, CapacityDualTrackChart.tsx, LatencyCdfChart.tsx, EfficiencyLossChart.tsx, SlotWaterfallChart.tsx, DiagnosticsCharts.tsx}`（ECharts 5 Canvas 封装；双轨容量极限曲线含实测均值 + 95% 置信区间带 + 理论解析上限虚线 + SLA 容量拐点垂直标注、PDR/AIS 负载 SLA 红线曲线、平均/P95 时延曲线、时延 CDF、效率折损归因堆叠柱图、2250 时隙 9 通道瀑布热力图含帧切换/语义状态筛选/单 Hexslot 缩放、以及 VDE-TER ACM Link ID 分布与 VDE-SAT 600 km LEO 仰角-链路质量/PFD 余量双轴诊断图）
+  - `frontend/src/pages/WorkbenchPage.tsx` & `frontend/src/App.tsx`（4 标签页完整工程工作台：Capacity Dual-Track / 2250-Slot Waterfall / Protocol Diagnostics / Export & Summary 含 Markdown 报告预览与原始 JSON 查看器）
+  - `frontend/vite.config.ts`（拆分 `react` 与 `echarts` 独立 vendor chunk，业务主包压缩前 `68.08 kB` / gzip `16.33 kB`）
+  - `frontend/src/{components/ScenarioPanel.test.tsx, components/YamlModal.test.tsx, charts/CapacityDualTrackChart.test.tsx, charts/SlotWaterfallChart.test.tsx, pages/WorkbenchIntegration.test.tsx}`（5 份新增 TDD 测试套件，共 11 项新增前端单元与集成测试）
+- **严格 TDD 验证结果**：
+  - **Red**：先编写全部 5 份 Phase 7 测试套件并运行 `npm --prefix frontend test`，确认全部 5 个套件因模块尚未实现按预期失败。
+  - **Green & Refactor**：
+    - 前端测试：`npm --prefix frontend test` → **6 test files passed, 12 passed (829ms)**；
+    - 前端严格类型与生产构建：`npm --prefix frontend run build`（`tsc && vite build`）→ **零错误通过 (1.34s)**；
+    - 后端全量回归：`uv run --directory backend --offline pytest -v` → **82 passed (6.81s)**，无任何回归。
+- **关键工程决策**：
+  - **严格消费真实后端契约**：前端绝不硬编码模拟假数据，所有预设场景、YAML/JSON 校验、理论解析上限、仿真/扫参作业、WS 进度与 CSV/JSON/Markdown 报告全部实时调用 `/api/v1/*`（开发模式经 Vite 代理转发至 `http://127.0.0.1:8000` 含 WebSocket）。
+  - **纯函数 ECharts Option 构建器**：将所有核心图表配置提取为纯函数（`buildCapacityDualTrackOption`、`buildEfficiencyLossOption`、`buildLatencyCdfOption`、`buildSlotWaterfallOption`、`buildVdeTerAcmOption`、`buildVdeSatElevationOption`），确保复杂视觉映射（95% CI 带、理论虚线、SLA 拐点标线、2250 槽边界与 7 色语义映射）在 Vitest 中可精确断言。
+  - **零新增外部依赖**：利用 React 18 原生 `useSyncExternalStore` 构建响应式 `WorkbenchStore`，保持离线可复现与极小运行体积。
+
+---
+
+## 10. 已知限制与建模假设
 
 1. **物理层抽象**：采用时隙级功率、$C/(N_0+I_0)$、同频捕获与 Step/Sigmoid PER 映射，不执行逐采样点调制解调与 Turbo 迭代译码。
 2. **UTC 同步假设**：默认各船载终端具备直接 UTC 同步（±100 µs 内），暂不仿真全网无 GNSS 时的多级信号灯（Semaphore）时钟漂移。
@@ -210,15 +234,11 @@
 
 ---
 
-## 10. 下一阶段（Phase 7）新会话启动检查项
+## 11. 全栈交付与本地运行指南（Phase 0 – Phase 7 全部完成）
 
-- [ ] 阅读 `AGENTS.md` 与本文件，先用 `git log -n 3 --oneline` 确认 Phase 6 实际 Commit Hash 并在 Phase 7 收尾时回填至第 1 节与第 8 节。
-- [ ] 运行 `uv run --directory backend --offline pytest -v` 与 `npm --prefix frontend test` 确认基线全绿（82 backend + 1 frontend）。
-- [ ] 阅读 `DESIGN.md` 第 6–7 节与 `IMPLEMENT.md` 中 Phase 7 文件清单、UI 布局与 Vitest 测试清单。
-- [ ] 严格遵循 Red → Green → Refactor，先编写 `frontend/src/**/*.test.tsx`，再按模块实现：
-  - `frontend/src/api/{types.ts, client.ts, ws.ts}`：与后端 `/api/v1/*` 和 `WS /api/v1/ws/jobs/{job_id}` 精确对齐的 TypeScript Strict 契约客户端（严禁硬编码假数据冒充仿真结果）。
-  - `frontend/src/stores/workbenchStore.ts`：管理预设场景、实时编辑配置、解析上限、单次/扫参任务状态、WS 进度与结果缓存。
-  - `frontend/src/components/{HeaderBar.tsx, ScenarioPanel.tsx, YamlModal.tsx, SlaConfigPanel.tsx, ExportBar.tsx}`：深色射频/海事工程仪表盘控件、4 预设场景切换、独立/耦合切换、空闲 LC 借用与 `#37/#38` 开关、YAML/JSON 校验弹窗、导出栏。
-  - `frontend/src/charts/{CapacityDualTrackChart.tsx, LatencyCdfChart.tsx, EfficiencyLossChart.tsx, SlotWaterfallChart.tsx, DiagnosticsCharts.tsx}`：ECharts 5 双轨容量曲线（实测均值 + 95% 置信带 + 理论解析上限虚线 + SLA 拐点垂直标注）、时延 CDF、效率折损堆叠柱状图、2250 时隙多通道瀑布图与子系统诊断图。
-  - `frontend/src/pages/WorkbenchPage.tsx` 并接入 `frontend/src/App.tsx`。
-- [ ] 完成后确保 `npm --prefix frontend test`、`npm --prefix frontend run build` 与 `uv run --directory backend --offline pytest -v` 全部通过，更新 `PROCESS.md` 并执行 `feat(frontend): ...` 原子提交。
+全部 8 个阶段（Phase 0–7）已验收交付，本地启动全栈工作台命令：
+1. **启动后端 FastAPI**：`uv run --directory backend uvicorn vdes_sim.api.app:app --reload --port 8000`
+2. **启动前端工作台**：`npm --prefix frontend run dev`（访问 `http://localhost:5173`，`/api` 与 WebSocket 自动代理至 `127.0.0.1:8000`）
+3. **运行全量自动化验证**：
+   - 后端：`uv run --directory backend pytest -v`
+   - 前端测试与构建：`npm --prefix frontend test && npm --prefix frontend run build`
