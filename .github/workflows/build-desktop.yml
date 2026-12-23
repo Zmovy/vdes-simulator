@@ -48,12 +48,14 @@ jobs:
         run: uv run --no-sync --directory backend pytest -v
 
       - name: Install frontend dependencies & run Vitest
+        working-directory: frontend
         run: |
-          npm --prefix frontend ci
-          npm --prefix frontend test
+          npm ci
+          npm test
 
       - name: Build production frontend bundle
-        run: npm --prefix frontend run build
+        working-directory: frontend
+        run: npm run build
 
       - name: Generate desktop icons
         run: uv run --no-sync --directory backend python ../scripts/generate_icons.py
@@ -79,19 +81,22 @@ jobs:
           --binary ../packaging/dist/vdes_backend/vdes_backend.exe
 
       - name: Install desktop shell dependencies
-        run: npm --prefix desktop install
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
 
       - name: Package Electron bundle (macOS)
         if: runner.os == 'macOS'
+        working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm --prefix desktop run dist:mac:arm64
+        run: npm run dist:mac:arm64
 
       - name: Package Electron bundle (Windows)
         if: runner.os == 'Windows'
+        working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm --prefix desktop run dist:win
+        run: npm run dist:win
 
       - name: List built release artifacts
         shell: bash

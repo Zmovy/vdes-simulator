@@ -25,12 +25,17 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> [3/6] Building production React + Vite frontend" -ForegroundColor Cyan
 $FrontendDir = Join-Path $RepoRoot "frontend"
-if (-not (Test-Path (Join-Path $FrontendDir "node_modules"))) {
-    npm --prefix $FrontendDir ci
+Push-Location $FrontendDir
+try {
+    if (-not (Test-Path (Join-Path $FrontendDir "node_modules"))) {
+        npm ci
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    npm run build
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    Pop-Location
 }
-npm --prefix $FrontendDir run build
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> [4/6] Building PyInstaller onedir backend sidecar" -ForegroundColor Cyan
 $PyDistDir = Join-Path $RepoRoot "packaging\dist"
@@ -54,13 +59,18 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> [6/6] Packaging Electron Windows x64 installer (.exe) & portable archive (.zip)" -ForegroundColor Cyan
 $DesktopDir = Join-Path $RepoRoot "desktop"
-if (-not (Test-Path (Join-Path $DesktopDir "node_modules"))) {
-    npm --prefix $DesktopDir install
+Push-Location $DesktopDir
+try {
+    if (-not (Test-Path (Join-Path $DesktopDir "node_modules"))) {
+        npm install --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+    npm run dist:win
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    Pop-Location
 }
-$env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
-npm --prefix $DesktopDir run dist:win
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host ""
 Write-Host "==> Windows build complete! Artifacts in $RepoRoot\release:" -ForegroundColor Green

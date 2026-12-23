@@ -42,10 +42,13 @@ echo "==> [2/6] Generating desktop icons (SVG / PNG / ICO / ICNS)"
 uv run --no-sync --directory "$REPO_ROOT/backend" python "$REPO_ROOT/scripts/generate_icons.py"
 
 echo "==> [3/6] Building production React + Vite frontend"
-if [[ ! -d "$REPO_ROOT/frontend/node_modules" ]]; then
-  npm --prefix "$REPO_ROOT/frontend" ci
-fi
-npm --prefix "$REPO_ROOT/frontend" run build
+(
+  cd "$REPO_ROOT/frontend"
+  if [[ ! -d "node_modules" ]]; then
+    npm install --no-audit --no-fund
+  fi
+  npm run build
+)
 
 echo "==> [4/6] Building PyInstaller onedir backend sidecar"
 rm -rf "$REPO_ROOT/packaging/dist/vdes_backend" "$REPO_ROOT/packaging/build/pyinstaller"
@@ -62,11 +65,14 @@ uv run --no-sync --directory "$REPO_ROOT/backend" python "$REPO_ROOT/scripts/smo
   --binary "$REPO_ROOT/packaging/dist/vdes_backend/vdes_backend"
 
 echo "==> [6/6] Packaging Electron macOS application (.dmg & .zip) into release/"
-if [[ ! -d "$REPO_ROOT/desktop/node_modules" ]]; then
-  npm --prefix "$REPO_ROOT/desktop" install
-fi
-export CSC_IDENTITY_AUTO_DISCOVERY=false
-npm --prefix "$REPO_ROOT/desktop" run "dist:mac:${TARGET_ARCH}"
+(
+  cd "$REPO_ROOT/desktop"
+  if [[ ! -d "node_modules" ]]; then
+    npm install --no-audit --no-fund
+  fi
+  export CSC_IDENTITY_AUTO_DISCOVERY=false
+  npm run "dist:mac:${TARGET_ARCH}"
+)
 
 echo ""
 echo "==> macOS build complete! Artifacts in $REPO_ROOT/release:"
