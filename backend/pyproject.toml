@@ -1,0 +1,33 @@
+[project]
+name = "vdes-sim"
+version = "0.1.0"
+description = "Protocol slot-level VDES & AIS capacity limit and traffic simulation platform (ITU-R M.2092-2 & M.1371-6)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "numpy>=2.1.0",
+    "scipy>=1.14.0",
+    "pyyaml>=6.0.2",
+    "websockets>=13.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "httpx>=0.27.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vdes_sim"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+pythonpath = ["src"]
