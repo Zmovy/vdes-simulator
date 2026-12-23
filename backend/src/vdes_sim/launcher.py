@@ -83,11 +83,96 @@ class _ReadySignalingServer(uvicorn.Server):
         sys.stdout.flush()
 
 
+def _watch_stdin_windows(server: uvicorn.Server, stop_event: threading.Event) -> None:
+    """Non-blocking Windows stdin pipe watcher using PeekNamedPipe.
+
+    CRITICAL: Holding a pending synchronous ReadFile() on an anonymous stdin pipe on Windows
+    acquires the kernel file-object lock and deadlocks child processes spawned via
+    ProcessPoolExecutor inside Py_Initialize() -> GetFileType(stdin). PeekNamedPipe checks
+    for broken pipe (EOF/parent crash) without ever holding a pending ReadFile IRP.
+    """
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    stdin_stream = sys.stdin
+    if stdin_stream is None:
+        return
+    try:
+        fd = stdin_stream.fileno()
+    except (OSError, ValueError, AttributeError):
+        return
+
+    try:
+        os.set_inheritable(fd, False)
+    except OSError:
+        pass
+
+    try:
+        handle = msvcrt.get_osfhandle(fd)
+    except OSError:
+        return
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    get_file_type = kernel32.GetFileType
+    get_file_type.argtypes = [wintypes.HANDLE]
+    get_file_type.restype = wintypes.DWORD
+    file_type_pipe = 3
+    if get_file_type(wintypes.HANDLE(handle)) != file_type_pipe:
+        return
+
+    peek_named_pipe = kernel32.PeekNamedPipe
+    peek_named_pipe.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    peek_named_pipe.restype = wintypes.BOOL
+
+    bytes_avail = wintypes.DWORD(0)
+    try:
+        while not stop_event.is_set():
+            ok = peek_named_pipe(
+                wintypes.HANDLE(handle),
+                None,
+                0,
+                None,
+                ctypes.byref(bytes_avail),
+                None,
+            )
+            if not ok:
+                # ERROR_BROKEN_PIPE (109) / ERROR_INVALID_HANDLE -> parent closed stdin or died
+                break
+            if bytes_avail.value > 0:
+                try:
+                    os.read(fd, bytes_avail.value)
+                except OSError:
+                    break
+            stop_event.wait(0.2)
+    except OSError:
+        pass
+    finally:
+        if not stop_event.is_set():
+            server.should_exit = True
+
+
 def _start_stdin_watcher(server: uvicorn.Server, stop_event: threading.Event) -> threading.Thread:
     """Watch sys.stdin for EOF/closure and trigger graceful server exit to prevent orphans."""
+    stdin_stream = sys.stdin
+    if stdin_stream is not None:
+        try:
+            os.set_inheritable(stdin_stream.fileno(), False)
+        except (OSError, ValueError, AttributeError):
+            pass
 
     def _watch() -> None:
-        stdin_stream = sys.stdin
+        if sys.platform == "win32":
+            _watch_stdin_windows(server, stop_event)
+            return
+
         if stdin_stream is None:
             return
         try:

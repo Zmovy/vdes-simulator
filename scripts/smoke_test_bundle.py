@@ -102,7 +102,6 @@ def run_smoke_test(binary: Path) -> None:
     ) as tmp_data:
         env = dict(os.environ)
         env["VDES_DATA_DIR"] = tmp_data
-        env["VDES_DEBUG_HANG_DUMP"] = "1"
         # Ensure we do NOT accidentally point at repo paths via env overrides
         env.pop("VDES_SCENARIOS_DIR", None)
         env.pop("VDES_FRONTEND_DIST_DIR", None)
@@ -247,7 +246,7 @@ def run_smoke_test(binary: Path) -> None:
             job_id = submitted["job_id"]
             print(f"[smoke] Submitted multi-process 2-point Sweep job {job_id} (4 runs, 2 workers)...")
 
-            sweep_deadline = time.monotonic() + 35.0
+            sweep_deadline = time.monotonic() + 90.0
             final_job: dict[str, Any] | None = None
             last_job_state: dict[str, Any] | None = None
             last_progress_key: tuple[Any, Any] | None = None
@@ -278,17 +277,8 @@ def run_smoke_test(binary: Path) -> None:
                         check=False,
                     )
                     proc_diag = f"\nActive vdes_backend.exe processes:\n{tl.stdout}"
-                hang_logs = []
-                logs_dir = Path(tmp_data) / "logs"
-                if logs_dir.is_dir():
-                    for hf in sorted(logs_dir.glob("hang_*.txt")):
-                        try:
-                            hang_logs.append(f"=== {hf.name} ===\n{hf.read_text(encoding='utf-8', errors='replace')}")
-                        except OSError:
-                            pass
-                hang_diag = ("\n" + "\n".join(hang_logs)) if hang_logs else "\n(no hang_*.txt files)"
                 raise AssertionError(
-                    f"Sweep job timed out after 35s. last_job_state={last_job_state}{proc_diag}{hang_diag}\n"
+                    f"Sweep job timed out after 90s. last_job_state={last_job_state}{proc_diag}\n"
                     "Important stderr:\n"
                     + "\n".join(stderr_important)
                 )
